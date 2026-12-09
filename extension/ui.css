@@ -205,6 +205,13 @@ small { color: var(--muted); font-size: 12px; line-height: 1.55; }
   justify-content: center;
 }
 .popup-theme-btn:hover { color: var(--ink); background: var(--surface-muted); }
+.popup-lang-btn {
+  width: auto;
+  min-width: 28px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 600;
+}
 .popup main { padding: 14px 18px 18px; }
 .popup-stats {
   display: grid;
@@ -569,6 +576,54 @@ small { color: var(--muted); font-size: 12px; line-height: 1.55; }
 .message.user .message-text.collapsed::after { background: linear-gradient(transparent, var(--turn-user-bg)); }
 .msg-expand-btn { margin-top: 8px; padding: 2px 0; border: 0; background: none; color: var(--sub); font-size: 12px; }
 .msg-expand-btn:hover { color: var(--accent-ink); text-decoration: underline; }
+.message-images { display: flex; flex-wrap: wrap; gap: 10px; }
+.message-text + .message-images, .msg-expand-btn + .message-images { margin-top: 10px; }
+.message-image { margin: 0; }
+.image-thumb-btn {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+.image-thumb-btn:hover { border-color: var(--accent); box-shadow: 0 3px 12px rgba(0, 0, 0, .08); }
+.image-thumb-btn img { display: block; max-width: min(100%, 420px); max-height: 320px; object-fit: contain; }
+.image-unavailable {
+  padding: 10px 12px;
+  border: 1px dashed var(--control-line);
+  border-radius: 9px;
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+}
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(10, 14, 24, .74);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.image-lightbox[hidden] { display: none; }
+.image-lightbox-card {
+  max-width: min(92vw, 1040px);
+  max-height: 90vh;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .38);
+}
+.image-lightbox-img { display: block; max-width: 100%; max-height: calc(90vh - 76px); object-fit: contain; border-radius: 8px; }
+.image-lightbox-bar { display: flex; justify-content: flex-end; gap: 8px; }
 mark.search-hit { background: var(--hit-bg); color: var(--hit-ink); border-radius: 2px; padding: 0 2px; }
 
 /* 采集与设置页滚动视图 */

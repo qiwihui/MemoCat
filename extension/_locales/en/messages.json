@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "MemoCat · AI Chat Archive"
+  },
+  "extDescription": {
+    "message": "Save, search, and export AI conversations locally with optional sync to the MemoCat desktop library."
+  },
+  "actionTitle": {
+    "message": "MemoCat"
+  }
+}

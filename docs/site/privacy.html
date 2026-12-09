@@ -33,7 +33,7 @@
 
     <h2>1. 数据读取与本地存储</h2>
     <ul>
-      <li><strong>用户主动授权的本机目录（桌面端）</strong>：桌面应用不会静默扫描未授权的系统目录。在 Mac App Store 沙盒环境下，仅当您通过原生文件选择器主动授予目录访问权限后，应用才以只读方式读取该目录中的 AI 工具本地日志（如 Codex、Claude Code、Grok Bot、Antigravity），并通过 macOS Security-Scoped Bookmark 在本机持久化保留该目录的只读授权。</li>
+      <li><strong>用户主动授权的本机目录（桌面端）</strong>：桌面应用不会静默扫描未授权的系统目录。在 Mac App Store 沙盒环境下，仅当您通过原生文件选择器主动授予目录访问权限后，应用才以只读方式读取该目录中的 AI 工具本地日志（如 Codex、Claude Code、Grok Bot、Antigravity、Cursor、Gemini CLI、OpenCode、Cline），并通过 macOS Security-Scoped Bookmark 在本机持久化保留该目录的只读授权。</li>
       <li><strong>网页对话采集（浏览器扩展）</strong>：扩展仅在 <code>manifest.json</code> 明确列出的 AI 对话网页域名运行页面脚本，并在您点击保存或主动开启对应站点自动保存时，提取当前页面已加载的对话文本与标题，保存于浏览器本机 <code>IndexedDB</code> 与 <code>chrome.storage.local</code>。</li>
       <li><strong>本机资料库存储</strong>：桌面端将导入并结构化后的对话正文、本地图片缓存、同步状态与召回取用记录保存在本机数据库（<code>memo.sqlite</code>）中。所有文件均留存在您的设备本地存储空间。</li>
     </ul>
@@ -63,7 +63,7 @@
 
   <footer class="footer">
     <div class="shell footer-inner">
-      <span>MemoCat v0.5.0 · 隐私政策</span>
+      <span>MemoCat v0.6.0 · 隐私政策</span>
       <div class="footer-links">
         <a href="./">产品主页</a>
         <a href="support.html">技术支持</a>

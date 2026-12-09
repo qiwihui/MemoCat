@@ -11,8 +11,8 @@ import {homedir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {Store} from './store.js';
 import {historyData} from './history.js';
-import {clientConfig,saveClient,clientViews,scopedArgs,samePolicy} from './interop.js';
-import {LOCAL_SOURCES} from './adapters.js';
+import {clientConfig,saveClient,createClient,deleteClient,clientView,clientViews,scopedArgs,samePolicy} from './interop.js';
+import {LOCAL_SOURCES,isLocalSource,defaultSourceConfigs} from './sources.js';
 import {Service,localDay} from './service.js';
 import {SyncScheduler} from './sync-schedule.js';
 const base=dirname(fileURLToPath(import.meta.url));
@@ -22,12 +22,7 @@ export async function start({port=Number(process.env.PORT||3792),dataDir=process
   const store=new Store(resolve(dataDir)),service=new Service(store);let scheduler;
   const json=(res,status,body)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(body));};
   async function body(req,limit=1024*1024){let size=0,chunks=[];for await(const c of req){size+=c.length;if(size>limit)throw new Error('请求超过大小限制');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
-  const sourceDefaults=[
-    {id:'codex',path:join(homedir(),'.codex')},
-    {id:'claude-code',path:join(homedir(),'.claude/projects')},
-    {id:'grok-bot',path:join(homedir(),'Library/Application Support/Grok Bot')},
-    {id:'antigravity',path:join(homedir(),'.gemini/antigravity')}
-  ];
+  const sourceDefaults=defaultSourceConfigs();
   async function sourceStatus(){
     const configured=store.getSetting('sources',[]),all=store.all();
     const events=store.db.prepare('SELECT source,thread,created,messages FROM ingestion_events').all();
@@ -66,10 +61,10 @@ export async function start({port=Number(process.env.PORT||3792),dataDir=process
         if(req.method!=='POST')return json(res,405,{error:'仅支持 POST'});
         if(!authorizeBrowser(req,store))return json(res,403,{error:'浏览器连接未开启、扩展 ID 不匹配或密钥已失效'});
         if(req.headers.origin)res.setHeader('access-control-allow-origin',expected);
-        const payload=await body(req,9*1024*1024);
+        const payload=await body(req,18*1024*1024);
         // Recheck after awaiting the body: disabling a connection cancels queued writes.
         if(!authorizeBrowser(req,store))return json(res,403,{error:'浏览器连接已关闭'});
-        return json(res,200,applyBrowserChange(store,payload));
+        return json(res,200,await applyBrowserChange(store,payload,service.media));
       }
       const origin=req.headers.origin;
       if(origin && ![`http://127.0.0.1:${server.address().port}`,`http://localhost:${server.address().port}`].includes(origin))return json(res,403,{error:'Origin 无效'});
@@ -86,7 +81,7 @@ export async function start({port=Number(process.env.PORT||3792),dataDir=process
         const requests=store.getSetting('interopRequests',{});store.setSetting('interopRequests',{...requests,[caller]:new Date().toISOString()});
         let result;
         try {
-          if(rpc.method==='initialize')result={protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'memocat',version:'0.5.0'}};
+          if(rpc.method==='initialize')result={protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'memocat',version:'0.6.0'}};
           else if(rpc.method==='ping')result={};
           else if(rpc.method==='tools/list')result={tools:[{name:'recall',description:'从本机已导入 AI 会话召回历史片段。同一对话后续传回 process_id。',inputSchema:schema},{name:'list_conversations',description:'按主机时区列出指定日期范围的会话（最多31天）。',inputSchema:{...schema,properties:{from:{type:'string'},to:{type:'string'},sources:schema.properties.sources},required:['from','to']}}]};
           else if(rpc.method==='tools/call'){
@@ -127,8 +122,8 @@ export async function start({port=Number(process.env.PORT||3792),dataDir=process
           }
           if(path==='/api/sync-schedule')return json(res,200,scheduler.status());
           if(path==='/api/source-status')return json(res,200,{items:await sourceStatus(),running:service.syncState.running,canPickDirectory:!!desktopActions?.pickSourceDirectory});
-          if(path==='/api/preferences')return json(res,200,{version:'0.5.0',dataDir:resolve(dataDir),canOpenDataDir:!!desktopActions?.openDataDirectory,startupSupported:!!desktopActions?.startupSupported,startupEnabled:desktopActions?.startupSupported?desktopActions.getStartup():false,backgroundSupported:!!desktopActions?.backgroundSupported,backgroundEnabled:desktopActions?.backgroundSupported?!!desktopActions.getBackground():false});
-          if(path==='/api/state')return json(res,200,{stats:store.stats(),activeSources:store.sources(),sources:store.getSetting('sources',[]).map(({bookmark,...s})=>({...s,authorized:Boolean(bookmark)})),sync:service.syncState,schedule:scheduler.status(),defaults:sourceDefaults,mcp:`http://${host}/mcp/codex`});
+          if(path==='/api/preferences')return json(res,200,{version:'0.6.0',dataDir:resolve(dataDir),canOpenDataDir:!!desktopActions?.openDataDirectory,startupSupported:!!desktopActions?.startupSupported,startupEnabled:desktopActions?.startupSupported?desktopActions.getStartup():false,backgroundSupported:!!desktopActions?.backgroundSupported,backgroundEnabled:desktopActions?.backgroundSupported?!!desktopActions.getBackground():false,language:store.getSetting('language','auto')});
+          if(path==='/api/state')return json(res,200,{stats:store.stats(),activeSources:store.sources(),sources:store.getSetting('sources',[]).map(({bookmark,...s})=>({...s,authorized:Boolean(bookmark)})),sync:service.syncState,schedule:scheduler.status(),defaults:sourceDefaults,mcp:`http://${host}/mcp/codex`,language:store.getSetting('language','auto')});
           if(path==='/api/conversations')return json(res,200,store.list({q:url.searchParams.get('q')||'',source:url.searchParams.get('source')||'',offset:Number(url.searchParams.get('offset'))||0}));
           if(/^\/api\/conversations\/\d+$/.test(path)){const c=store.read(Number(path.split('/').at(-1)));return json(res,c?200:404,c||{error:'会话不存在'});}
           if(path==='/api/activity')return json(res,200,store.activity());
@@ -137,17 +132,23 @@ export async function start({port=Number(process.env.PORT||3792),dataDir=process
           const input=await body(req);
           if(path==='/api/sync-schedule')return json(res,200,scheduler.configure(input));
           if(path==='/api/browser/config')return json(res,200,saveBrowserConfig(store,input));
-          if(/^\/api\/interop\/(codex|claude-code|other-local)$/.test(path))return json(res,200,{client:saveClient(store,path.split('/')[3],input)});
+          if(path==='/api/interop'){const created=createClient(store,input);return json(res,201,{client:clientView(store,`http://${host}`,created.id)});}
+          const interopMatch=/^\/api\/interop\/([a-z0-9-]{1,48})$/.exec(path);
+          if(interopMatch){const id=interopMatch[1];if(!clientConfig(store,id))return json(res,404,{error:'客户端不存在'});return json(res,200,{client:saveClient(store,id,input)});}
           if(path==='/api/open-data'){if(!desktopActions?.openDataDirectory)return json(res,409,{error:'网页版请使用复制路径，在文件管理器中打开'});await desktopActions.openDataDirectory(resolve(dataDir));return json(res,200,{ok:true});}
           if(path==='/api/startup'){if(!desktopActions?.startupSupported)return json(res,409,{error:'请安装桌面版以启用开机自启'});if(typeof input.enabled!=='boolean')throw new Error('启动设置无效');await desktopActions.setStartup(input.enabled);return json(res,200,{enabled:desktopActions.getStartup()});}
           if(path==='/api/background'){if(!desktopActions?.backgroundSupported)return json(res,409,{error:'请使用桌面版以启用后台驻留'});if(typeof input.enabled!=='boolean')throw new Error('后台运行设置无效');await desktopActions.setBackground(input.enabled);return json(res,200,{enabled:!!desktopActions.getBackground()});}
-          if(/^\/api\/sources\/(codex|claude-code|grok-bot|antigravity)(?:\/(?:sync|pick))?$/.test(path)){
-            const id=path.split('/')[3],def=sourceDefaults.find(s=>s.id===id);
+          if(path==='/api/settings'){if(!input||typeof input!=='object'||Array.isArray(input)||!['auto','zh-CN','en'].includes(input.language))throw new Error('语言设置无效');store.setSetting('language',input.language);await desktopActions?.setLanguage?.(input.language);return json(res,200,{language:store.getSetting('language','auto')});}
+          const sourceMatch=/^\/api\/sources\/([a-z0-9-]+)(?:\/(sync|pick))?$/.exec(path);
+          if(sourceMatch && isLocalSource(sourceMatch[1])){
+            const id=sourceMatch[1],def=sourceDefaults.find(s=>s.id===id);
             if(path.endsWith('/sync')){const config=store.getSetting('sources',[]).find(s=>s.id===id);if(!config?.enabled)return json(res,409,{error:'请先开启此 AI 的本地备份'});if(service.syncState.running)return json(res,409,{error:'正在同步，请稍后重试'});void service.sync(id);return json(res,202,{ok:true});}
             if(path.endsWith('/pick')){
               if(!desktopActions?.pickSourceDirectory)return json(res,409,{error:'请使用桌面端选择来源目录'});
               const latest=store.getSetting('sources',[]),current=latest.find(s=>s.id===id)||{...def,enabled:false};
-              const picked=await desktopActions.pickSourceDirectory({defaultPath:current.path||def.path,title:`选择 ${id} 来源目录`});
+              const langPref=store.getSetting('language','auto');
+              const pickTitle=langPref==='en'?`Select ${id} source directory`:langPref==='zh-CN'?`选择 ${id} 来源目录`:undefined;
+              const picked=await desktopActions.pickSourceDirectory({defaultPath:current.path||def.path,...(pickTitle?{title:pickTitle}:{})});
               if(!picked||picked.canceled)return json(res,200,{canceled:true});
               const pickedPath=typeof picked.path==='string'?picked.path.trim():'';
               if(!pickedPath.startsWith('/')||pickedPath.includes('\0'))throw new Error('选择的目录路径无效');
@@ -184,11 +185,14 @@ export async function start({port=Number(process.env.PORT||3792),dataDir=process
           if(path==='/api/sync'){void service.sync();return json(res,202,{ok:true});}
           if(path==='/api/recall'){const r=await service.invoke(input);delivery=r.deliveryId;res.once('finish',()=>store.finish(delivery,'committed'));return json(res,200,r);}
 
+        }else if(req.method==='DELETE'){
+          const interopMatch=/^\/api\/interop\/([a-z0-9-]{1,48})$/.exec(path);
+          if(interopMatch){const id=interopMatch[1];if(!clientConfig(store,id))return json(res,404,{error:'客户端不存在'});return json(res,200,deleteClient(store,id));}
         }return json(res,404,{error:'接口不存在'});
       }
       if(req.method!=='GET')return json(res,405,{error:'方法无效'});
       const files={
-        '/':'index.html','/app.js':'app.js','/display-text.js':'display-text.js','/browser-bridge.js':'browser-bridge.js',
+        '/':'index.html','/app.js':'app.js','/i18n.js':'i18n.js','/display-text.js':'display-text.js','/browser-bridge.js':'browser-bridge.js',
         '/style.css':'style.css','/desktop-theme.css':'desktop-theme.css','/marked.js':'marked.js','/purify.js':'purify.js',
         '/assets/app-icon-64.png':'assets/app-icon-64.png','/assets/app-icon-256.png':'assets/app-icon-256.png',
         '/assets/codex.png':'assets/codex.png','/assets/claude-code.png':'assets/claude-code.png',

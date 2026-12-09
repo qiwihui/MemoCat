@@ -5,9 +5,20 @@ import {join, basename, extname, dirname} from 'node:path';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {extractImages} from './media.js';
-export const LOCAL_SOURCES = ['codex', 'claude-code', 'grok-bot', 'antigravity'];
+import {LOCAL_SOURCES} from './sources.js';
+import {readCursorDatabase, readOpenCodeDatabase} from './adapters-sqlite.js';
+export {LOCAL_SOURCES};
 export const hash = text => createHash('sha256').update(text).digest('hex');
-const textOf = value => typeof value === 'string' ? value : Array.isArray(value) ? value.filter(x => ['text','input_text','output_text'].includes(x.type)).map(x => x.text || '').join('\n') : '';
+const textOf = value => typeof value === 'string' ? value : Array.isArray(value) ? value.filter(x => typeof x === 'string' || ['text','input_text','output_text'].includes(x?.type)).map(x => typeof x === 'string' ? x : x.text || '').join('\n') : '';
+const partsText = value => typeof value === 'string' ? value : Array.isArray(value) ? value.filter(x => x && (typeof x === 'string' || (typeof x.text === 'string' && (!x.type || ['text','input_text','output_text'].includes(x.type))))).map(x => typeof x === 'string' ? x : x.text).join('\n') : '';
+const toIsoTime = val => {
+  if (typeof val === 'number' && Number.isFinite(val)) return new Date(val > 1e11 ? val : val * 1000).toISOString();
+  if (typeof val === 'string' && val.trim()) {
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  return '';
+};
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 function decodeBase32(str) {
   let bits=0,val=0;const out=[];
@@ -58,9 +69,67 @@ function parseGrokBot(raw,path,title){
   });
   return {meta:{channelId:'grok-bot',threadId,title:title||output.find(r=>r.role==='user')?.text.slice(0,80)||output[0]?.text.slice(0,80)||'未命名会话',createdAt:output[0].ts||fallbackTs,lastActiveAt:output.at(-1).ts||fallbackTs,sourcePath:path},records:output};
 }
+function parseGeminiCliJson(raw,path,title){
+  let data;
+  try{data=JSON.parse(raw);}catch{throw new Error('Gemini CLI 记录 JSON 不完整，保留此前导入版本');}
+  if(!data||typeof data!=='object')throw new Error('Gemini CLI 记录 JSON 不完整，保留此前导入版本');
+  const items=Array.isArray(data)?data:Array.isArray(data.messages)?data.messages:Array.isArray(data.history)?data.history:[];
+  const threadId=(!Array.isArray(data)&&typeof data.sessionId==='string'&&data.sessionId)||basename(path,extname(path));
+  const createdAt=!Array.isArray(data)?toIsoTime(data.startTime):'';
+  const fallbackTs=(!Array.isArray(data)&&toIsoTime(data.lastUpdated))||createdAt;
+  const rawTitle=title||(!Array.isArray(data)&&typeof data.summary==='string'&&data.summary.trim())||'';
+  const records=[];
+  for(let i=0;i<items.length;i++){
+    const item=items[i];if(!item||typeof item!=='object')continue;
+    const rawRole=item.type||item.role;
+    const role=rawRole==='user'?'user':(rawRole==='gemini'||rawRole==='model'||rawRole==='assistant')?'assistant':null;
+    if(!role)continue;
+    const text=partsText(item.content??item.parts??'').trim();
+    if(!text)continue;
+    const ts=toIsoTime(item.timestamp)||fallbackTs;
+    records.push({id:item.id||`item:${i+1}`,seq:records.length,role,text,ts,sourceRef:`${path}#${item.id||i+1}`});
+  }
+  if(!records.length)return null;
+  const ids=new Set();const output=records.map((r,seq)=>{
+    let rid=r.id;if(ids.has(rid))rid=`${rid}:${seq}`;ids.add(rid);
+    return {...r,id:rid,seq};
+  });
+  return {meta:{channelId:'gemini-cli',threadId,title:rawTitle||output.find(r=>r.role==='user')?.text.slice(0,80)||output[0]?.text.slice(0,80)||'未命名会话',createdAt:createdAt||output[0].ts,lastActiveAt:output.at(-1).ts,sourcePath:path},records:output};
+}
+function parseCline(raw,path,title){
+  let rows;
+  try{rows=JSON.parse(raw);}catch{throw new Error('Cline 记录 JSON 不完整，保留此前导入版本');}
+  if(!Array.isArray(rows))throw new Error('Cline 记录 JSON 不完整，保留此前导入版本');
+  const threadId=basename(dirname(path))||basename(path,'.json');
+  const isUi=basename(path)==='ui_messages.json'||rows.some(r=>r&&(r.type==='say'||r.type==='ask'));
+  const records=[];
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i];if(!row||typeof row!=='object')continue;
+    if(isUi){
+      if(row.type!=='say')continue;
+      const role=(row.say==='task'||row.say==='user_feedback')?'user':(row.say==='text'||row.say==='completion_result')?'assistant':null;
+      if(!role)continue;
+      const text=typeof row.text==='string'?row.text.trim():'';
+      if(!text)continue;
+      records.push({id:`ui:${row.ts||i+1}:${i}`,line:i+1,role,text,ts:toIsoTime(row.ts),sourceRef:`${path}#${i+1}`});
+    }else{
+      if(!['user','assistant'].includes(row.role))continue;
+      let text=partsText(row.content).trim();
+      if(row.role==='user')text=text.replace(/<environment_details>[\s\S]*?<\/environment_details>/gi,'').trim();
+      if(!text)continue;
+      records.push({id:`api:${i+1}`,line:i+1,role:row.role,text,ts:toIsoTime(row.ts),sourceRef:`${path}#${i+1}`});
+    }
+  }
+  if(!records.length)return null;
+  const ids=new Set();const output=records.map((r,seq)=>{
+    let rid=r.id;if(ids.has(rid))rid=`${rid}:${seq}`;ids.add(rid);
+    return {id:rid,seq,role:r.role,text:r.text,ts:r.ts,sourceRef:r.sourceRef};
+  });
+  return {meta:{channelId:'cline',threadId,title:title||output.find(r=>r.role==='user')?.text.slice(0,80)||output[0]?.text.slice(0,80)||'未命名会话',createdAt:output[0].ts,lastActiveAt:output.at(-1).ts,sourcePath:path},records:output};
+}
 function sourceParser(source,path,title) {
   let id=source==='antigravity'?(/([^/\\]+)[/\\]\.system_generated[/\\]logs[/\\]transcript(?:_full)?\.jsonl$/.exec(path)?.[1]||basename(path,'.jsonl')):basename(path,'.jsonl');
-  let createdAt='',hasMeta=false,hasSessionId=false,subagent=false,hasResponse=false,cwd='';
+  let createdAt='',metaTitle='',hasMeta=false,hasSessionId=false,subagent=false,hasResponse=false,cwd='';
   const records=[],fallback=[];
   const add=(target,row,line,role,text,nativeId,content,extra)=>{
     text=typeof text==='string'?text:'';const images=extractImages(content,text,cwd,path,extra);
@@ -88,6 +157,17 @@ function sourceParser(source,path,title) {
             add(records,{timestamp:ts},lineNumber,'assistant',typeof row.content==='string'?row.content:'',nativeId,undefined,mediaImages);
           }
         }
+      }else if(source==='gemini-cli'){
+        if(row.type==='session_metadata'){
+          if(!hasMeta){hasMeta=true;id=row.sessionId||id;createdAt=toIsoTime(row.startTime)||createdAt;metaTitle=typeof row.summary==='string'?row.summary.trim():metaTitle;subagent=Boolean(row.kind&&row.kind!=='main');}
+        }else{
+          const rawRole=row.type||row.role;
+          const role=rawRole==='user'?'user':(rawRole==='gemini'||rawRole==='model'||rawRole==='assistant')?'assistant':null;
+          if(role){
+            const text=partsText(row.content??row.parts??'');
+            add(records,{timestamp:toIsoTime(row.timestamp)||row.timestamp||''},lineNumber,role,text,row.id);
+          }
+        }
       }else{
         if(row.type==='session_meta'&&!hasMeta){hasMeta=true;id=row.payload?.id||id;createdAt=row.timestamp||'';cwd=row.payload?.cwd||cwd;subagent=!!row.payload?.source?.subagent;}
         if(row.type==='response_item'&&row.payload?.type==='message'){
@@ -107,13 +187,67 @@ function sourceParser(source,path,title) {
         let rid=r.id||`line:${r.line}`;if(ids.has(rid))rid=`${rid}:${r.line}`;ids.add(rid);
         return {id:rid,seq,role:r.role,text:r.text,ts:r.ts||createdAt,sourceRef:r.sourceRef,...r.images?{images:r.images}:{}};
       });
-      return {meta:{channelId:source,threadId:id,title:title||output.find(r=>r.role==='user')?.text.slice(0,80)||output[0]?.text.slice(0,80)||'未命名会话',createdAt:createdAt||output[0].ts,lastActiveAt:output.at(-1).ts,sourcePath:path},records:output};
+      return {meta:{channelId:source,threadId:id,title:title||metaTitle||output.find(r=>r.role==='user')?.text.slice(0,80)||output[0]?.text.slice(0,80)||'未命名会话',createdAt:createdAt||output[0].ts,lastActiveAt:output.at(-1).ts,sourcePath:path},records:output};
     }
   };
 }
-export function parseSource(raw,source,path,title){if(source==='grok-bot')return parseGrokBot(raw,path,title);const parser=sourceParser(source,path,title);let line=0;for(const value of raw.split('\n'))parser.accept(value,++line);return parser.finish();}
+export function parseSource(raw,source,path,title){
+  if(source==='grok-bot')return parseGrokBot(raw,path,title);
+  if(source==='cline')return parseCline(raw,path,title);
+  if(source==='gemini-cli'&&extname(path)==='.json')return parseGeminiCliJson(raw,path,title);
+  const parser=sourceParser(source,path,title);let line=0;for(const value of raw.split('\n'))parser.accept(value,++line);return parser.finish();
+}
 export async function discover(root, source) {
   const result=[]; let count=0;
+  if(source==='cursor'){
+    const real=await realpath(root);
+    for(const candidate of [join(real,'state.vscdb'),join(real,'User','globalStorage','state.vscdb'),join(real,'globalStorage','state.vscdb')]){
+      try{if((await stat(candidate)).isFile())return [candidate];}catch{}
+    }
+    return [];
+  }
+  if(source==='opencode'){
+    const real=await realpath(root);
+    for(const candidate of [join(real,'opencode.db'),join(real,'opencode','opencode.db')]){
+      try{if((await stat(candidate)).isFile())return [candidate];}catch{}
+    }
+    return [];
+  }
+  if(source==='cline'){
+    const real=await realpath(root);
+    let tasksDir=real;
+    try{const nested=join(real,'tasks');if((await stat(nested)).isDirectory())tasksDir=nested;}catch{}
+    for(const direct of ['ui_messages.json','api_conversation_history.json']){
+      try{const p=join(tasksDir,direct);if((await stat(p)).isFile())return [p];}catch{}
+    }
+    for(const e of await readdir(tasksDir,{withFileTypes:true})){
+      if(e.isSymbolicLink()||!e.isDirectory())continue;
+      const taskDir=join(tasksDir,e.name);
+      let picked='';
+      for(const f of ['ui_messages.json','api_conversation_history.json']){
+        try{const p=join(taskDir,f);if((await stat(p)).isFile()){picked=p;break;}}catch{}
+      }
+      if(picked)result.push(picked);
+    }
+    return result.sort();
+  }
+  if(source==='gemini-cli'){
+    const real=await realpath(root);
+    async function walkGemini(dir,depth=0){
+      if(depth>6)return;
+      for(const e of await readdir(dir,{withFileTypes:true})){
+        if(++count>100000)throw new Error('来源文件过多，请选择更具体的目录');
+        if(e.isSymbolicLink())continue;
+        if(e.isDirectory()&&!['node_modules','.git'].includes(e.name)){
+          await walkGemini(join(dir,e.name),depth+1);
+        }else if(e.isFile()&&/^(?:session|checkpoint)-.+\.(?:jsonl|json)$/.test(e.name)){
+          if(basename(dir)==='chats'||dir===real)result.push(join(dir,e.name));
+        }
+      }
+    }
+    await walkGemini(real);
+    return result.sort();
+  }
   if(source==='grok-bot'){
     const dir=await grokBotPersistenceDir(await realpath(root));
     for(const e of await readdir(dir,{withFileTypes:true})){
@@ -151,10 +285,13 @@ export async function discover(root, source) {
 // raw file, split strings, or parsed tool payloads. A single long JSON line still
 // has to fit in memory, as do the visible conversation and its SQLite encoding.
 export async function readSourceStable(path,source,title,{signal}={}) {
-  if(source==='grok-bot'){
+  if(source==='cursor')return readCursorDatabase(path,title);
+  if(source==='opencode')return readOpenCodeDatabase(path,title);
+  if(source==='grok-bot'||source==='cline'||(source==='gemini-cli'&&extname(path)==='.json')){
     const before=await stat(path),buf=await readFile(path,{signal}),digest=createHash('sha256').update(buf).digest('hex'),after=await stat(path);
     if(before.dev!==after.dev||before.ino!==after.ino||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw new Error('文件正在变化，将在下次同步重试');
-    return {conversation:parseGrokBot(buf.toString('utf8'),path,title),stamp:`${after.size}:${after.mtimeMs}`,modified:after.mtimeMs,version:digest};
+    const conversation=parseSource(buf.toString('utf8'),source,path,title);
+    return {conversation,conversations:conversation?[conversation]:[],stamp:`${after.size}:${after.mtimeMs}`,modified:after.mtimeMs,version:digest};
   }
   const before=await stat(path),digest=createHash('sha256'),parser=sourceParser(source,path,title);
   const stream=createReadStream(path,{highWaterMark:256*1024,signal});
@@ -170,7 +307,8 @@ export async function readSourceStable(path,source,title,{signal}={}) {
     pending+=decoder.end();if(pending)accept(pending);
     const after=await stat(path);
     if(before.dev!==after.dev||before.ino!==after.ino||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw new Error('文件正在变化，将在下次同步重试');
-    return {conversation:parser.finish(),stamp:`${after.size}:${after.mtimeMs}`,modified:after.mtimeMs,version:digest.digest('hex')};
+    const conversation=parser.finish();
+    return {conversation,conversations:conversation?[conversation]:[],stamp:`${after.size}:${after.mtimeMs}`,modified:after.mtimeMs,version:digest.digest('hex')};
   }finally{stream.destroy();}
 }
 export async function readSourceIndex(root,source){

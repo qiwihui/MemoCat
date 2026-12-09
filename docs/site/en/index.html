@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MemoCat · Local AI Chat Archive, Structured Workbench &amp; MCP Memory Recall</title>
-  <meta name="description" content="MemoCat locally archives conversations from desktop CLI AI tools (Codex, Claude Code, Grok Bot, Antigravity) and 9 AI web platforms (ChatGPT, Claude, Gemini, DeepSeek, etc.) into SQLite with full-text search and local HTTP MCP recall.">
+  <meta name="description" content="MemoCat locally archives conversations from 8 desktop &amp; CLI AI tools (Codex, Claude Code, Grok Bot, Antigravity, Cursor, Gemini CLI, OpenCode, Cline) and 9 AI web platforms into SQLite with full-text search and local HTTP MCP recall.">
   <link rel="canonical" href="https://memocat.qiwihui.com/en/">
   <link rel="alternate" hreflang="en" href="https://memocat.qiwihui.com/en/">
   <link rel="alternate" hreflang="zh-Hans" href="https://memocat.qiwihui.com/">
@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="../assets/site.css">
   <meta property="og:type" content="website">
   <meta property="og:title" content="MemoCat · Local AI Chat Archive &amp; Cross-AI MCP Workbench">
-  <meta property="og:description" content="Local-first, offline-only archive and retrieval across 4 local AI log adapters and 9 web AI chat platforms.">
+  <meta property="og:description" content="Local-first, offline-only archive and retrieval across 8 local AI log adapters and 9 web AI chat platforms.">
   <meta property="og:image" content="https://memocat.qiwihui.com/assets/workbench-light.png">
 </head>
 <body>
@@ -22,7 +22,7 @@
       <a class="brand" href="./">
         <img src="../assets/icon.png" alt="MemoCat Icon" width="30" height="30">
         <span>MemoCat</span>
-        <span class="version-pill">v0.5.0</span>
+        <span class="version-pill">v0.6.0</span>
       </a>
       <nav class="navlinks" aria-label="Primary Navigation">
         <a href="#platforms">Platforms</a>
@@ -55,13 +55,13 @@
             <span>Local-First Architecture · macOS Desktop App + Chrome Extension</span>
           </div>
           <h1>Unify Scattered AI Chats into a Local Searchable &amp; Recallable Workbench</h1>
-          <p class="hero-lead">MemoCat indexes local session logs from Codex, Claude Code, Grok Bot, and Antigravity alongside web conversations across 9 AI chat sites into a single local SQLite store—with structured reading, full-text search, and local HTTP MCP recall on <code>127.0.0.1:3792</code>.</p>
+          <p class="hero-lead">MemoCat indexes local session logs from Codex, Claude Code, Grok Bot, Antigravity, Cursor, Gemini CLI, OpenCode, and Cline alongside web conversations across 9 AI chat sites into a single local SQLite store—with bilingual UI, structured reading, full-text search, and local HTTP MCP recall on <code>127.0.0.1:3792</code>.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#install">Download &amp; Build Guide</a>
             <a class="btn btn-secondary" href="https://github.com/qiwihui/MemoCat" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a>
           </div>
           <div class="hero-chips">
-            <span class="metric-chip">4 Local AI Log Adapters</span>
+            <span class="metric-chip">8 Local AI Log Adapters</span>
             <span class="metric-chip">9 Web AI Platforms</span>
             <span class="metric-chip">HTTP MCP Cross-Tool Recall</span>
             <span class="metric-chip">No Accounts · No Cloud · No Telemetry</span>
@@ -108,7 +108,7 @@
             </div>
             <div class="showcase-caption">
               <span><strong id="showcase-title">Conversation Workbench (Light)</strong>: <span id="showcase-desc">Left pane source filter pills and ⌘K full-text search; right pane chat-bubble turns with code block copy.</span></span>
-              <span>Live Capture · MemoCat v0.5.0</span>
+              <span>Live Capture · MemoCat v0.6.0</span>
             </div>
           </div>
         </div>
@@ -128,9 +128,9 @@
             <div class="panel-card-head">
               <div>
                 <h3>Local CLI &amp; Desktop AI Logs</h3>
-                <p>Line-by-line streaming ingestion without altering original logs</p>
+                <p>Read-only parsing across JSONL, JSON, .blob, and SQLite stores without altering source data</p>
               </div>
-              <span class="pill">4 Adapters</span>
+              <span class="pill">8 Adapters</span>
             </div>
 
             <div class="source-grid">
@@ -162,11 +162,39 @@
                   <code>~/.gemini/antigravity</code>
                 </div>
               </div>
+              <div class="source-item">
+                <span class="source-monogram" style="--monogram-color:#0f172a" aria-hidden="true">CU</span>
+                <div>
+                  <strong>Cursor</strong>
+                  <code>~/Library/.../Cursor/.../globalStorage</code>
+                </div>
+              </div>
+              <div class="source-item">
+                <span class="source-monogram" style="--monogram-color:#4285f4" aria-hidden="true">GE</span>
+                <div>
+                  <strong>Gemini CLI</strong>
+                  <code>~/.gemini/tmp</code>
+                </div>
+              </div>
+              <div class="source-item">
+                <span class="source-monogram" style="--monogram-color:#10b981" aria-hidden="true">OP</span>
+                <div>
+                  <strong>OpenCode</strong>
+                  <code>~/.local/share/opencode</code>
+                </div>
+              </div>
+              <div class="source-item">
+                <span class="source-monogram" style="--monogram-color:#f59e0b" aria-hidden="true">CL</span>
+                <div>
+                  <strong>Cline</strong>
+                  <code>~/Library/.../saoudrizwan.claude-dev/tasks</code>
+                </div>
+              </div>
             </div>
 
             <ul class="feature-bullets">
               <li><strong>Read-Only Sandbox Bookmarks</strong>: Desktop uses macOS native directory picker with Security-Scoped Bookmarks (supporting hidden folders) to persist read-only permissions across launches.</li>
-              <li><strong>Streaming Large Log Parser</strong>: Parses JSONL and `.blob` replicas line-by-line with no 64 MB cap; pre/post-read identity, size, and mtime verification preserves prior versions on malformed writes.</li>
+              <li><strong>Streaming Logs &amp; Read-Only SQLite</strong>: Parses JSONL, JSON, and <code>.blob</code> replicas alongside multi-conversation Cursor <code>state.vscdb</code> and OpenCode <code>opencode.db</code> (V1/V2) databases; pre/post-read identity and mtime checks preserve prior snapshots on malformed writes.</li>
               <li><strong>Local Hash Image Cache</strong>: Ingests base64 and local image references (PNG/JPEG/GIF/WebP up to 32 MB) into local cache for offline inspection and click-to-zoom.</li>
               <li><strong>Scheduled Auto-Sync</strong>: Configurable 1–1440 minute interval (default 5 min), merging duplicate log snapshots idempotently without inflating daily counts.</li>
             </ul>
@@ -289,7 +317,7 @@
                 <span class="tool-name">Per-Client Source Scopes</span>
                 <span class="pill pill-green">Policy Enforcement</span>
               </div>
-              <p><code>/mcp/codex</code>, <code>/mcp/claude-code</code>, and <code>/mcp/other-local</code> enforce independent toggle states and source allowlists; requests abort if policy changes mid-recall.</p>
+              <p>Built-in endpoints cover <code>/mcp/codex</code>, <code>/mcp/claude-code</code>, <code>/mcp/antigravity</code>, and <code>/mcp/other-local</code>, plus user-created custom endpoints <code>/mcp/&lt;custom-id&gt;</code> in Data Pipeline; requests abort if policy changes mid-recall.</p>
             </article>
           </div>
 
@@ -303,8 +331,8 @@
                   data-code='claude mcp add --transport http --scope user memocat http://127.0.0.1:3792/mcp/claude-code'
                   data-meta="Run in your terminal, then reload MCP servers inside Claude Code">Claude Code (CLI)</button>
                 <button type="button" class="code-tab"
-                  data-code='{&#10;  "mcpServers": {&#10;    "memocat": {&#10;      "type": "http",&#10;      "url": "http://127.0.0.1:3792/mcp/other-local"&#10;    }&#10;  }&#10;}'
-                  data-meta="For other local HTTP MCP clients (enable the endpoint in Data Pipeline first)">Generic Client (JSON)</button>
+                  data-code='{&#10;  "mcpServers": {&#10;    "memocat": {&#10;      "type": "http",&#10;      "url": "http://127.0.0.1:3792/mcp/antigravity"&#10;    }&#10;  }&#10;}'
+                  data-meta="Antigravity preset and custom named endpoints (/mcp/&lt;custom-id&gt;, configurable under Data Pipeline)">Antigravity / Custom (JSON)</button>
               </div>
               <button id="mcp-copy-btn" type="button" class="copy-btn" data-copied="Copied">Copy Config</button>
             </div>
@@ -344,7 +372,7 @@ url = "http://127.0.0.1:3792/mcp/codex"</code></pre>
         </div>
 
         <div class="boundary-box">
-          <h3>Current Technical Boundaries (v0.5.0)</h3>
+          <h3>Current Technical Boundaries (v0.6.0)</h3>
           <ul>
             <li>Local <code>memo.sqlite</code> and exported JSON backups store plaintext conversation records without application-layer encryption; rely on macOS FileVault and file permissions.</li>
             <li>The browser extension captures loaded visible DOM text only; it does not scrape private backend APIs for unexpanded history or auto-download remote images/media.</li>
@@ -366,12 +394,12 @@ url = "http://127.0.0.1:3792/mcp/codex"</code></pre>
           <article class="install-card">
             <span class="install-step">Option 01 · macOS Desktop App</span>
             <h3>Electron Desktop Workbench</h3>
-            <p>Includes native macOS menu bar, view shortcuts (<code>⌘1..5</code>), background tray service on port 3792, and DMG / MAS bundle scripts.</p>
+            <p>Includes native macOS menu bar, view shortcuts (<code>⌘1..5</code>), background tray service on port 3792, and prebuilt <a href="https://github.com/qiwihui/MemoCat/releases/tag/v0.6.0" target="_blank" rel="noopener noreferrer">v0.6.0 DMG</a> downloads.</p>
             <pre class="install-cmd"><code>git clone https://github.com/qiwihui/MemoCat.git
 cd MemoCat
 npm install
 npm run desktop</code></pre>
-            <p>Run <code>npm run build:dmg</code> to produce a local macOS disk image.</p>
+            <p>Download <code>MemoCat-0.6.0-macOS-arm64.dmg</code> from GitHub Releases or run <code>npm run build:dmg</code> locally.</p>
           </article>
 
           <article class="install-card">
@@ -387,7 +415,7 @@ MEMO_DATA_DIR=/path/to/data PORT=3792 npm start</code></pre>
           <article class="install-card">
             <span class="install-step">Option 03 · Chrome / Edge Extension</span>
             <h3>Load MV3 Extension</h3>
-            <p>Build the extension package and load the unpacked output under Developer Mode in <code>chrome://extensions</code>.</p>
+            <p>Download the <a href="https://github.com/qiwihui/MemoCat/releases/tag/v0.6.0" target="_blank" rel="noopener noreferrer">v0.6.0 extension archive</a> or build locally, then load the unpacked folder under Developer Mode in <code>chrome://extensions</code>.</p>
             <pre class="install-cmd"><code>npm run build:extension
 # Load unpacked folder:
 # dist/memocat-extension</code></pre>
@@ -400,7 +428,7 @@ MEMO_DATA_DIR=/path/to/data PORT=3792 npm start</code></pre>
 
   <footer class="footer">
     <div class="shell footer-inner">
-      <span>MemoCat v0.5.0 · Local AI Chat Archive &amp; Recall Workbench</span>
+      <span>MemoCat v0.6.0 · Local AI Chat Archive &amp; Recall Workbench</span>
       <div class="footer-links">
         <a href="privacy.html">Privacy Policy</a>
         <a href="support.html">Support</a>

@@ -5,7 +5,7 @@ import {mkdtemp,mkdir,writeFile,rm,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {discover,parseSource,readSourceIndex} from '../src/adapters.js';
+import {discover,parseSource,readSourceIndex,readSourceStable} from '../src/adapters.js';
 import {start} from '../src/server.js';
 import '../extension/lib/core.js';
 
@@ -199,4 +199,207 @@ test('browser grok URL rules, host gating and desktop browser sync work cleanly'
     const mcp=await (await fetch(app.url+'/mcp/codex',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'recall',arguments:{query:'Raft 共识',sources:['browser-grok']}}})})).json();
     assert.match(mcp.result.content[0].text,/Leader 选举/);
   }finally{await app.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('gemini-cli adapter discovers jsonl/json sessions and checkpoints, skips subagents and serves MCP recall',async()=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'memo-geminicli-')));
+  const chatsDir=join(root,'proj-abc','chats');
+  await mkdir(chatsDir,{recursive:true});
+  try{
+    const jsonlRows=[
+      {type:'session_metadata',sessionId:'gem-main-1',startTime:'2026-12-01T08:00:00Z',kind:'main',summary:'Gemini CLI 缓存策略'},
+      {type:'user',id:'g1',timestamp:'2026-12-01T08:00:01Z',content:[{text:'设计本地索引缓存失效机制'}]},
+      {type:'gemini',id:'g2',timestamp:'2026-12-01T08:00:05Z',content:[{text:'使用文件 mtime 与内容哈希双校验。'}],thoughts:'private thought',toolCalls:[{name:'read_file'}]},
+      {type:'message_update',id:'g2',tokens:{input:10,output:5}}
+    ].map(JSON.stringify).join('\n');
+    const subagentRows=[
+      {type:'session_metadata',sessionId:'gem-sub-1',startTime:'2026-12-01T08:01:00Z',kind:'subagent'},
+      {type:'user',id:'s1',timestamp:'2026-12-01T08:01:01Z',content:[{text:'subagent secret prompt'}]}
+    ].map(JSON.stringify).join('\n');
+    const legacyJson=JSON.stringify({
+      sessionId:'gem-legacy-1',
+      startTime:'2026-11-30T10:00:00Z',
+      lastUpdated:'2026-11-30T10:05:00Z',
+      messages:[
+        {role:'user',content:'如何迁移历史会话？',timestamp:'2026-11-30T10:00:00Z'},
+        {role:'model',content:'先读旧版 JSON 再统一入库。',timestamp:'2026-11-30T10:05:00Z'}
+      ]
+    });
+    const checkpointJson=JSON.stringify({
+      history:[
+        {role:'user',parts:[{text:'Checkpoint 恢复测试'}]},
+        {role:'model',parts:[{text:'已从手动检查点恢复对话上下文。'}]}
+      ]
+    });
+
+    await writeFile(join(chatsDir,'session-2026-12-01-main.jsonl'),jsonlRows);
+    await writeFile(join(chatsDir,'session-2026-12-01-sub.jsonl'),subagentRows);
+    await writeFile(join(chatsDir,'session-2026-11-30-legacy.json'),legacyJson);
+    await writeFile(join(chatsDir,'checkpoint-restore.json'),checkpointJson);
+    await writeFile(join(root,'proj-abc','logs.json'),'[]');
+
+    const files=await discover(root,'gemini-cli');
+    assert.equal(files.length,4);
+
+    const parsedJsonl=parseSource(jsonlRows,'gemini-cli',join(chatsDir,'session-2026-12-01-main.jsonl'));
+    assert.equal(parsedJsonl.meta.threadId,'gem-main-1');
+    assert.equal(parsedJsonl.meta.title,'Gemini CLI 缓存策略');
+    assert.equal(parsedJsonl.records.length,2);
+    assert.equal(parseSource(subagentRows,'gemini-cli',join(chatsDir,'session-2026-12-01-sub.jsonl')),null);
+
+    const app=await start({port:0,dataDir:join(root,'data')});
+    try{
+      assert.equal((await fetch(app.url+'/api/sources/gemini-cli',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:root,enabled:true})})).status,200);
+      const syncState=await app.service.sync('gemini-cli');
+      assert.deepEqual(syncState.issues,[]);
+      assert.equal(syncState.changed,3);
+      const mcp=await (await fetch(app.url+'/mcp/codex',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'recall',arguments:{query:'双校验',sources:['gemini-cli']}}})})).json();
+      assert.match(mcp.result.content[0].text,/mtime 与内容哈希双校验/);
+      assert.ok(!mcp.result.content[0].text.includes('subagent secret prompt'));
+    }finally{await app.close();}
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('cline adapter prefers ui_messages, falls back to api_conversation_history, filters tool noise and serves MCP recall',async()=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'memo-cline-')));
+  const tasksDir=join(root,'tasks'),t1=join(tasksDir,'task-101'),t2=join(tasksDir,'task-102');
+  await mkdir(t1,{recursive:true});await mkdir(t2,{recursive:true});
+  try{
+    const uiMsgs=[
+      {ts:1796000000000,type:'say',say:'task',text:'排查 Cline MCP 超时问题'},
+      {ts:1796000001000,type:'say',say:'reasoning',text:'hidden reasoning'},
+      {ts:1796000002000,type:'ask',ask:'tool',text:'{"tool":"read_file"}'},
+      {ts:1796000003000,type:'say',say:'text',text:'检查到连接池未设置 keepAlive 超时。'},
+      {ts:1796000004000,type:'say',say:'user_feedback',text:'请补充重试上限'},
+      {ts:1796000005000,type:'say',say:'completion_result',text:'已添加最多 3 次指数退避重试。'}
+    ];
+    const apiMsgs=[
+      {role:'user',content:[{type:'text',text:'优化 SQLite 只读连接\n<environment_details>\nworkspace info\n</environment_details>'}]},
+      {role:'assistant',content:[{type:'thinking',thinking:'internal'},{type:'text',text:'开启只读模式可避免写入锁冲突。'},{type:'tool_use',id:'tu1',name:'write',input:{}}]},
+      {role:'user',content:[{type:'tool_result',tool_use_id:'tu1',content:'ok'}]}
+    ];
+    await writeFile(join(t1,'ui_messages.json'),JSON.stringify(uiMsgs));
+    await writeFile(join(t1,'api_conversation_history.json'),JSON.stringify(apiMsgs));
+    await writeFile(join(t2,'api_conversation_history.json'),JSON.stringify(apiMsgs));
+
+    const files=await discover(root,'cline');
+    assert.deepEqual(files,[join(t1,'ui_messages.json'),join(t2,'api_conversation_history.json')].sort());
+
+    const app=await start({port:0,dataDir:join(root,'data')});
+    try{
+      assert.equal((await fetch(app.url+'/api/sources/cline',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:root,enabled:true})})).status,200);
+      const syncState=await app.service.sync('cline');
+      assert.deepEqual(syncState.issues,[]);
+      assert.equal(syncState.changed,2);
+      const list=await (await fetch(app.url+'/api/conversations?source=cline')).json();
+      assert.equal(list.total,2);
+      const apiConv=await (await fetch(app.url+'/api/conversations/'+list.items.find(i=>i.thread==='task-102').id)).json();
+      assert.equal(apiConv.records.length,2);
+      assert.equal(apiConv.records[0].text,'优化 SQLite 只读连接');
+      assert.equal(apiConv.records[1].text,'开启只读模式可避免写入锁冲突。');
+
+      const mcp=await (await fetch(app.url+'/mcp/codex',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'recall',arguments:{query:'指数退避重试',sources:['cline']}}})})).json();
+      assert.match(mcp.result.content[0].text,/最多 3 次指数退避重试/);
+    }finally{await app.close();}
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('cursor adapter reads multiple composers from state.vscdb, skips subagents and serves MCP recall',async()=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'memo-cursor-')));
+  const storage=join(root,'User','globalStorage');
+  await mkdir(storage,{recursive:true});
+  const dbPath=join(storage,'state.vscdb');
+  try{
+    const db=new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB)');
+    const ins=db.prepare('INSERT INTO cursorDiskKV VALUES(?,?)');
+    ins.run('composerData:comp-1',JSON.stringify({
+      composerId:'comp-1',
+      name:'Cursor Composer 并发锁设计',
+      createdAt:1796100000000,
+      lastUpdatedAt:1796100020000,
+      fullConversationHeadersOnly:[{bubbleId:'b1'},{bubbleId:'b2'},{bubbleId:'b3'}]
+    }));
+    ins.run('bubbleId:comp-1:b1',JSON.stringify({type:1,text:'如何拆分共享状态锁？',createdAt:1796100001000}));
+    ins.run('bubbleId:comp-1:b2',JSON.stringify({type:2,text:''}));
+    ins.run('bubbleId:comp-1:b3',JSON.stringify({type:2,text:'先按租户分片再做局部串行。',createdAt:1796100015000}));
+
+    ins.run('composerData:comp-2',JSON.stringify({
+      composerId:'comp-2',
+      name:'Cursor Inline 对话',
+      createdAt:1796200000000,
+      conversation:[
+        {bubbleId:'i1',role:'user',text:'检查路由鉴权边界'},
+        {bubbleId:'i2',role:'assistant',text:'校验集中在 server 入口层完成。'}
+      ]
+    }));
+    ins.run('composerData:comp-sub',JSON.stringify({
+      composerId:'comp-sub',
+      parentComposerId:'comp-1',
+      name:'子代理任务'
+    }));
+    ins.run('bubbleId:comp-sub:sb1',JSON.stringify({type:1,text:'subagent private work'}));
+    db.close();
+
+    const files=await discover(root,'cursor');
+    assert.deepEqual(files,[dbPath]);
+    const read=await readSourceStable(dbPath,'cursor');
+    assert.equal(read.conversations.length,2);
+
+    const app=await start({port:0,dataDir:join(root,'data')});
+    try{
+      assert.equal((await fetch(app.url+'/api/sources/cursor',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:root,enabled:true})})).status,200);
+      const syncState=await app.service.sync('cursor');
+      assert.deepEqual(syncState.issues,[]);
+      assert.equal(syncState.changed,2);
+      const mcp=await (await fetch(app.url+'/mcp/codex',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'recall',arguments:{query:'租户分片',sources:['cursor']}}})})).json();
+      assert.match(mcp.result.content[0].text,/先按租户分片再做局部串行/);
+      assert.ok(!mcp.result.content[0].text.includes('subagent private work'));
+    }finally{await app.close();}
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test('opencode adapter supports v1 and v2 opencode.db schemas, skips subagents and serves MCP recall',async()=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'memo-opencode-')));
+  const dbPath=join(root,'opencode.db');
+  try{
+    const db=new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+      CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+      CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, data TEXT);
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER NOT NULL, type TEXT, data TEXT, time_created INTEGER);
+    `);
+    db.prepare('INSERT INTO session VALUES(?,?,?,?,?)').run('ses_v1','' ,'OpenCode V1 会话',1796300000000,1796300010000);
+    db.prepare('INSERT INTO session VALUES(?,?,?,?,?)').run('ses_sub','ses_v1','Subagent',1796300000000,1796300010000);
+    db.prepare('INSERT INTO message VALUES(?,?,?,?)').run('msg_1','ses_v1',1796300001000,JSON.stringify({role:'user'}));
+    db.prepare('INSERT INTO message VALUES(?,?,?,?)').run('msg_2','ses_v1',1796300005000,JSON.stringify({role:'assistant'}));
+    db.prepare('INSERT INTO message VALUES(?,?,?,?)').run('msg_s1','ses_sub',1796300002000,JSON.stringify({role:'user'}));
+    db.prepare('INSERT INTO part VALUES(?,?,?)').run('prt_1','msg_1',JSON.stringify({type:'text',text:'V1 架构怎么增量导入？'}));
+    db.prepare('INSERT INTO part VALUES(?,?,?)').run('prt_2','msg_2',JSON.stringify({type:'reasoning',text:'secret reasoning'}));
+    db.prepare('INSERT INTO part VALUES(?,?,?)').run('prt_3','msg_2',JSON.stringify({type:'text',text:'通过 part 表按文本块拼接。'}));
+    db.prepare('INSERT INTO part VALUES(?,?,?)').run('prt_s1','msg_s1',JSON.stringify({type:'text',text:'opencode subagent secret'}));
+
+    db.prepare('INSERT INTO session_v2 VALUES(?,?,?,?,?)').run('ses_v2','','OpenCode V2 会话',1796400000000,1796400010000);
+    db.prepare('INSERT INTO session_message VALUES(?,?,?,?,?,?)').run('m2_1','ses_v2',1,'user',JSON.stringify({text:'V2 协议差异是什么？'}),1796400001000);
+    db.prepare('INSERT INTO session_message VALUES(?,?,?,?,?,?)').run('m2_2','ses_v2',2,'assistant',JSON.stringify({text:'V2 将消息顺序收敛为 seq 字段。'}),1796400005000);
+    db.close();
+
+    const files=await discover(root,'opencode');
+    assert.deepEqual(files,[dbPath]);
+    const read=await readSourceStable(dbPath,'opencode');
+    assert.equal(read.conversations.length,2);
+
+    const app=await start({port:0,dataDir:join(root,'data')});
+    try{
+      assert.equal((await fetch(app.url+'/api/sources/opencode',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:root,enabled:true})})).status,200);
+      const syncState=await app.service.sync('opencode');
+      assert.deepEqual(syncState.issues,[]);
+      assert.equal(syncState.changed,2);
+      const mcp=await (await fetch(app.url+'/mcp/codex',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'recall',arguments:{query:'seq 字段',sources:['opencode']}}})})).json();
+      assert.match(mcp.result.content[0].text,/V2 将消息顺序收敛为 seq 字段/);
+      assert.ok(!mcp.result.content[0].text.includes('opencode subagent secret'));
+    }finally{await app.close();}
+  }finally{await rm(root,{recursive:true,force:true});}
 });

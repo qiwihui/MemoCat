@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 import * as nodeFs from 'node:fs';
 import {mkdir,mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -592,6 +593,7 @@ test('background recapture supports existing open tabs and opening closed conver
   const storageData={settings:{autoSave:false,platforms:{grok:true},sync:{enabled:false,url:'http://127.0.0.1:3792',token:''}}};
   const sandbox={
     URL,TextEncoder,Math,Date,Number,Boolean,Promise,JSON,Set,Map,Error,
+    navigator:{language:'zh-CN'},
     importScripts:()=>{},
     MemoDB:{
       identity:async()=>'11111111-1111-1111-1111-111111111111',
@@ -602,7 +604,7 @@ test('background recapture supports existing open tabs and opening closed conver
       runtime:{
         id:'ext-id',
         getURL:p=>'chrome-extension://ext-id/'+p,
-        getManifest:()=>({version:'0.5.0'}),
+        getManifest:()=>({version:'0.6.0'}),
         onMessage:{addListener:fn=>{onMessage=fn;}},
         onInstalled:{addListener:()=>{}},
         onStartup:{addListener:()=>{}}
@@ -626,6 +628,7 @@ test('background recapture supports existing open tabs and opening closed conver
     setTimeout,clearTimeout
   };
   runInNewContext(await readFile(new URL('../extension/lib/core.js',import.meta.url),'utf8'),sandbox);
+  runInNewContext(await readFile(new URL('../extension/lib/i18n.js',import.meta.url),'utf8'),sandbox);
   runInNewContext(bgScript,sandbox);
 
   const uiSender={id:'ext-id',url:'chrome-extension://ext-id/library.html'};
@@ -727,7 +730,7 @@ test('desktop close/quit sequences do not query closed database on window-all-cl
     app.getLoginItemSettings=()=>({openAtLogin:false});
     app.setLoginItemSettings=()=>{};
     app.dock={setIcon(){}};
-    app.getVersion=()=>'0.5.0';
+    app.getVersion=()=>'0.6.0';
     app.setAboutPanelOptions=()=>{};
     app.startAccessingSecurityScopedResource=()=>{startedBookmarks++;return()=>{stoppedBookmarks++;};};
     app.quit=()=>{
@@ -902,4 +905,332 @@ test('App Store and Chrome Web Store build configs, manifests, and plists are va
     join(rootDir,'build/entitlements.mas.plist'),
     join(rootDir,'build/entitlements.mas.inherit.plist')
   ]);
+});
+
+const SAMPLE_PNG_BASE64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+const SAMPLE_PNG_DATA_URL='data:image/png;base64,'+SAMPLE_PNG_BASE64;
+
+test('MemoCore supports image-only messages, reconciles image upgrades, and formats markdown',()=>{
+  const core=globalThis.MemoCore;
+  const first=core.reconcile(null,{
+    id:'gemini:b299d8b43dcfd719',
+    platform:'gemini',
+    url:'https://gemini.google.com/app/b299d8b43dcfd719',
+    title:'Nano Banana Pro',
+    messages:[
+      {id:'m1',role:'user',text:'Create a comic'},
+      {id:'m2',role:'assistant',text:'',images:[{source:'https://lh3.googleusercontent.com/gg-dl/sample=s1024',alt:'Comic page',unavailable:true,reason:'图片未能离线保存'}]}
+    ]
+  });
+  assert.equal(first.messages.length,2);
+  assert.equal(first.messages[1].text,'');
+  assert.equal(first.messages[1].images[0].unavailable,true);
+
+  const upgraded=core.reconcile(first,{
+    id:'gemini:b299d8b43dcfd719',
+    platform:'gemini',
+    url:'https://gemini.google.com/app/b299d8b43dcfd719',
+    title:'Nano Banana Pro',
+    messages:[
+      {id:'m1',role:'user',text:'Create a comic'},
+      {id:'m2',role:'assistant',text:'',images:[{source:'https://lh3.googleusercontent.com/gg-dl/sample=s1024',alt:'Comic page',dataUrl:SAMPLE_PNG_DATA_URL}]}
+    ]
+  });
+  assert.equal(upgraded.messages[1].images[0].dataUrl,SAMPLE_PNG_DATA_URL);
+  assert.equal(upgraded.revision,2);
+
+  // Incoming unavailable snapshot must preserve already-cached dataUrl
+  const downgraded=core.reconcile(upgraded,{
+    id:'gemini:b299d8b43dcfd719',
+    platform:'gemini',
+    url:'https://gemini.google.com/app/b299d8b43dcfd719',
+    title:'Nano Banana Pro',
+    messages:[
+      {id:'m1',role:'user',text:'Create a comic'},
+      {id:'m2',role:'assistant',text:'',images:[{source:'https://lh3.googleusercontent.com/gg-dl/sample=s1024',alt:'Comic page',unavailable:true,reason:'temporary'}]}
+    ]
+  });
+  assert.equal(downgraded,upgraded);
+
+  // Distinct image-only messages with empty text do not collide in reconcile
+  const extra=core.reconcile(upgraded,{
+    id:'gemini:b299d8b43dcfd719',
+    platform:'gemini',
+    url:'https://gemini.google.com/app/b299d8b43dcfd719',
+    title:'Nano Banana Pro',
+    messages:[
+      {role:'assistant',text:'',images:[{source:'https://lh3.googleusercontent.com/gg-dl/second=s1024',alt:'Second page',dataUrl:SAMPLE_PNG_DATA_URL}]}
+    ]
+  });
+  assert.equal(extra.messages.length,3);
+  assert.match(core.markdown(upgraded),/\[图片：Comic page\]/);
+});
+
+test('Gemini adapter extracts sibling generated-image blocks and filters UI icons and avatars',async()=>{
+  const doc={defaultView:{getComputedStyle:()=>({})}};
+  function makeEl(tag,{attrs={},rect=null,complete=true,naturalWidth=1024,naturalHeight=1024,children=[],shadowChildren=null}={}){
+    const el={
+      nodeType:1,
+      tagName:tag.toUpperCase(),
+      ownerDocument:doc,
+      parentElement:null,
+      children:[],
+      shadowRoot:null,
+      complete,
+      naturalWidth,
+      naturalHeight,
+      _nodes:[],
+      _attrs:new Map(Object.entries(attrs)),
+      _rect:rect||{left:0,right:512,width:512,height:512},
+      get hidden(){return this._attrs.has('hidden');},
+      get id(){return this._attrs.get('id')||'';},
+      get className(){return this._attrs.get('class')||'';},
+      get src(){return this._attrs.get('src')||'';},
+      get currentSrc(){return this._attrs.get('src')||'';},
+      get alt(){return this._attrs.get('alt')||'';},
+      getAttribute(k){return this._attrs.has(k)?this._attrs.get(k):null;},
+      hasAttribute(k){return this._attrs.has(k);},
+      getClientRects(){return this.hidden?[]:[this._rect];},
+      getBoundingClientRect(){return this._rect;},
+      get textContent(){return this._nodes.map(n=>n.textContent).join('');},
+      append(...items){
+        for(const item of items){
+          if(typeof item==='string')this._nodes.push({nodeType:3,parentElement:this,textContent:item});
+          else{item.parentElement=this;this._nodes.push(item);this.children.push(item);}
+        }
+      },
+      remove(){
+        if(!this.parentElement)return;
+        const p=this.parentElement;
+        p._nodes=p._nodes.filter(n=>n!==this);
+        p.children=p.children.filter(n=>n!==this);
+        this.parentElement=null;
+      },
+      replaceWith(...items){
+        if(!this.parentElement)return;
+        const p=this.parentElement,idx=p._nodes.indexOf(this);
+        const norm=items.map(it=>typeof it==='string'?{nodeType:3,parentElement:p,textContent:it}:(it.parentElement=p,it));
+        p._nodes.splice(idx,1,...norm);
+        p.children=p._nodes.filter(n=>n.nodeType===1);
+        this.parentElement=null;
+      },
+      cloneNode(deep=false){
+        const copy=makeEl(this.tagName,{attrs:Object.fromEntries(this._attrs),rect:this._rect,complete:this.complete,naturalWidth:this.naturalWidth,naturalHeight:this.naturalHeight});
+        if(deep)for(const n of this._nodes)copy.append(n.nodeType===3?n.textContent:n.cloneNode(true));
+        return copy;
+      },
+      matches(sel){
+        return sel.split(',').some(branch=>{
+          const t=branch.trim();
+          if(!t)return false;
+          if(t.startsWith('.'))return this.className.split(/\s+/).includes(t.slice(1));
+          const am=/^\[([^=\]]+)="([^"]+)"\]$/.exec(t);
+          if(am)return this.getAttribute(am[1])===am[2];
+          if(t==='[class*="avatar"]')return this.className.includes('avatar');
+          if(t==='[class*="favicon"]')return this.className.includes('favicon');
+          if(t==='[hidden]')return this.hidden;
+          return this.tagName.toLowerCase()===t.toLowerCase();
+        });
+      },
+      closest(sel){let c=this;while(c){if(c.matches(sel))return c;c=c.parentElement;}return null;},
+      querySelectorAll(sel){
+        const res=[];
+        const walk=n=>{for(const ch of n.children){if(ch.matches(sel))res.push(ch);walk(ch);}};
+        walk(this);
+        return res;
+      },
+      querySelector(sel){return this.querySelectorAll(sel)[0]||null;}
+    };
+    if(children.length)el.append(...children);
+    if(shadowChildren?.length){
+      el.shadowRoot={children:[]};
+      for(const sc of shadowChildren){sc.parentElement=el;el.shadowRoot.children.push(sc);}
+    }
+    return el;
+  }
+  const body=makeEl('body',{children:[
+    makeEl('user-query',{children:[
+      makeEl('div',{attrs:{class:'query-content'},children:[
+        makeEl('div',{attrs:{class:'query-text-line'},children:['Create a comic with Nano Banana Pro']}),
+        makeEl('img',{attrs:{src:'https://lh3.googleusercontent.com/a/ACg8ocAvatar=s64-c',alt:'avatar'},naturalWidth:64,naturalHeight:64,rect:{left:0,right:32,width:32,height:32}})
+      ]})
+    ]}),
+    makeEl('model-response',{children:[
+      makeEl('div',{attrs:{class:'response-container'},children:[
+        makeEl('img',{attrs:{src:'https://www.gstatic.com/lamda/images/sparkle_resting.gif',alt:'sparkle'},naturalWidth:72,naturalHeight:72,rect:{left:0,right:24,width:24,height:24}}),
+        makeEl('img',{attrs:{src:'http://googleusercontent.com/image_generation_content/0',alt:'broken'}}),
+        makeEl('img',{attrs:{src:'https://example.com/icon.png',alt:'small'},naturalWidth:32,naturalHeight:32,rect:{left:0,right:32,width:32,height:32}}),
+        makeEl('generated-image',{children:[
+          makeEl('single-image',{children:[
+            makeEl('button',{attrs:{class:'image-button'},children:[
+              makeEl('img',{attrs:{src:'https://lh3.googleusercontent.com/gg-dl/sample-comic=s1024',alt:'Nano Banana Pro Comic'}})
+            ]})
+          ]})
+        ]}),
+        makeEl('message-content',{children:[makeEl('div',{attrs:{class:'markdown-main-panel'}})]})
+      ]})
+    ]})
+  ]});
+  doc.body=body;doc.title='Google Gemini';doc.createTextNode=t=>({nodeType:3,textContent:String(t)});
+  doc.querySelector=sel=>body.querySelector(sel);doc.querySelectorAll=sel=>body.querySelectorAll(sel);
+
+  const sandbox={URL,TextEncoder,Map,Set,Array,Object,String,Number,Boolean,RegExp,JSON,Math,crypto:{randomUUID:()=>'u1'}};
+  runInNewContext(await readFile(new URL('../extension/lib/core.js',import.meta.url),'utf8'),sandbox);
+  runInNewContext(await readFile(new URL('../extension/lib/adapters.js',import.meta.url),'utf8'),sandbox);
+  const imageElements=new Map();
+  const conv=sandbox.MemoAdapters.extract(doc,'https://gemini.google.com/app/b299d8b43dcfd719','d1',{imageElements});
+  assert.equal(conv.messages.length,2);
+  assert.equal(conv.messages[0].role,'user');
+  assert.equal(conv.messages[1].role,'assistant');
+  assert.equal(conv.messages[1].text,'');
+  assert.deepEqual(JSON.parse(JSON.stringify(conv.messages[1].images)),[
+    {alt:'Nano Banana Pro Comic',source:'https://lh3.googleusercontent.com/gg-dl/sample-comic=s1024'}
+  ]);
+  assert.ok(imageElements.has('https://lh3.googleusercontent.com/gg-dl/sample-comic=s1024'));
+});
+
+test('background fetchImage authenticates Google CDN images, detects magic-byte MIME, and rejects disallowed hosts',async()=>{
+  const bgScript=await readFile(new URL('../extension/background.js',import.meta.url),'utf8');
+  const pngBytes=Buffer.from(SAMPLE_PNG_BASE64,'base64');
+  let onMessage;const fetchCalls=[];
+  const sandbox={
+    URL,TextEncoder,Math,Date,Number,Boolean,Promise,JSON,Set,Map,Error,Uint8Array,String,btoa,
+    navigator:{language:'zh-CN'},
+    AbortSignal:{timeout:()=>undefined},
+    importScripts:()=>{},
+    MemoDB:{identity:async()=>'11111111-1111-1111-1111-111111111111',get:async()=>null,all:async()=>[]},
+    chrome:{
+      runtime:{id:'ext-id',getURL:p=>'chrome-extension://ext-id/'+p,getManifest:()=>({version:'0.6.0'}),onMessage:{addListener:fn=>{onMessage=fn;}},onInstalled:{addListener:()=>{}},onStartup:{addListener:()=>{}}},
+      storage:{local:{get:async()=>({}),set:async()=>{}}},
+      alarms:{onAlarm:{addListener:()=>{}},create:async()=>{}},
+      action:{onClicked:{addListener:()=>{}}},
+      tabs:{query:async()=>[]}
+    },
+    fetch:async(url,opts)=>{
+      fetchCalls.push({url,credentials:opts?.credentials});
+      if(url.includes('not-image'))return {ok:true,status:200,arrayBuffer:async()=>Buffer.from('hello world').buffer};
+      return {ok:true,status:200,headers:{get:()=>'application/octet-stream'},arrayBuffer:async()=>pngBytes.buffer.slice(pngBytes.byteOffset,pngBytes.byteOffset+pngBytes.byteLength)};
+    }
+  };
+  runInNewContext(await readFile(new URL('../extension/lib/core.js',import.meta.url),'utf8'),sandbox);
+  runInNewContext(await readFile(new URL('../extension/lib/i18n.js',import.meta.url),'utf8'),sandbox);
+  runInNewContext(bgScript,sandbox);
+
+  const geminiSender={id:'ext-id',frameId:0,tab:{id:5},url:'https://gemini.google.com/app/b299d8b43dcfd719'};
+  const invoke=msg=>new Promise(resolve=>onMessage(msg,geminiSender,resolve));
+
+  const res=await invoke({type:'fetchImage',url:'https://lh3.googleusercontent.com/gg-dl/test=s1024'});
+  assert.equal(res.ok,true);
+  assert.equal(res.data.mime,'image/png');
+  assert.equal(res.data.dataUrl,SAMPLE_PNG_DATA_URL);
+  assert.equal(fetchCalls[0].credentials,'include');
+
+  const resUserContent=await invoke({type:'fetchImage',url:'https://contribution.usercontent.google.com/download?id=1'});
+  assert.equal(resUserContent.ok,true);
+
+  const blocked=await invoke({type:'fetchImage',url:'https://evil.example/a.png'});
+  assert.equal(blocked.ok,false);
+
+  const badBytes=await invoke({type:'fetchImage',url:'https://lh3.googleusercontent.com/not-image'});
+  assert.equal(badBytes.ok,false);
+});
+
+test('content script materializes cross-origin Gemini images via background fetchImage fallback',async()=>{
+  const script=await readFile(new URL('../extension/content.js',import.meta.url),'utf8');
+  function makeNode(tag='div'){
+    const listeners=new Map(),children=[],cls=new Set();
+    return {
+      tagName:tag.toUpperCase(),children,dataset:{},style:{setProperty(){}},hidden:false,disabled:false,_text:'',
+      get className(){return [...cls].join(' ');},
+      set className(v){cls.clear();for(const c of String(v||'').split(/\s+/).filter(Boolean))cls.add(c);},
+      classList:{add:(...a)=>a.forEach(c=>cls.add(c)),remove:(...a)=>a.forEach(c=>cls.delete(c)),toggle:(c,f)=>{const on=f===undefined?!cls.has(c):Boolean(f);on?cls.add(c):cls.delete(c);return on;},contains:c=>cls.has(c)},
+      get textContent(){return this._text||children.map(c=>c.textContent).join('');},
+      set textContent(v){this._text=String(v);children.length=0;},
+      append(...items){children.push(...items);},remove(){},attachShadow(){const s=makeNode('shadow');this._shadow=s;return s;},
+      setAttribute(){},getAttribute(){},addEventListener(t,fn){const l=listeners.get(t)||[];l.push(fn);listeners.set(t,l);},
+      removeEventListener(){},contains:()=>false,getBoundingClientRect:()=>({left:0,top:0,right:100,width:100,height:36})
+    };
+  }
+  const sent=[],docChildren=[],winListeners=new Map();
+  let onMsg;
+  const srcUrl='https://lh3.googleusercontent.com/gg-dl/sample=s1024';
+  const imgElements=new Map([[srcUrl,{complete:true,naturalWidth:512,naturalHeight:512}]]);
+  const sandbox={
+    URL,TextEncoder,Math,Date,Number,Boolean,Promise,JSON,Map,Uint8Array,btoa,
+    MemoAdapters:{
+      streaming:()=>false,
+      extract:(_d,_u,_id,opts)=>{
+        if(opts?.imageElements)for(const [k,v] of imgElements)opts.imageElements.set(k,v);
+        return {id:'gemini:b299d8b43dcfd719',platform:'gemini',url:'https://gemini.google.com/app/b299d8b43dcfd719',title:'Nano Banana Pro',messages:[{id:'m1',role:'user',text:'Draw comic'},{id:'m2',role:'assistant',text:'',images:[{source:srcUrl,alt:'Comic'}]}]};
+      }
+    },
+    fetch:async()=>{throw new Error('CORS blocked');},
+    chrome:{
+      runtime:{
+        id:'ext-id',
+        getURL:p=>'chrome-extension://ext-id/'+p,
+        sendMessage:async msg=>{
+          sent.push(msg);
+          if(msg.type==='captureSettings')return {ok:true,data:{autoSave:false,enabled:true}};
+          if(msg.type==='fetchImage')return {ok:true,data:{dataUrl:SAMPLE_PNG_DATA_URL,mime:'image/png',bytes:68}};
+          return {ok:true,data:{changed:true,count:2}};
+        },
+        onMessage:{addListener:fn=>{onMsg=fn;}}
+      },
+      storage:{local:{get:async()=>({}),set:async()=>{}},onChanged:{addListener:()=>{}}}
+    },
+    crypto:{randomUUID:()=>'uuid-draft'},
+    location:{href:'https://gemini.google.com/app/b299d8b43dcfd719'},
+    requestAnimationFrame:fn=>fn(),
+    window:{innerWidth:1280,innerHeight:800,addEventListener:(t,fn)=>{const l=winListeners.get(t)||[];l.push(fn);winListeners.set(t,l);},removeEventListener:()=>{}},
+    document:{hidden:false,createElement:tag=>makeNode(tag),documentElement:{append:n=>docChildren.push(n)},body:makeNode('body'),addEventListener(){},removeEventListener(){}},
+    MutationObserver:class{observe(){}disconnect(){}},
+    setInterval:()=>1,clearInterval:()=>{},setTimeout,clearTimeout
+  };
+  runInNewContext(await readFile(new URL('../extension/lib/core.js',import.meta.url),'utf8'),sandbox);
+  runInNewContext(script,sandbox);
+  try{
+    const res=await new Promise(resolve=>onMsg({type:'captureNow'},{id:'ext-id'},resolve));
+    assert.equal(res.count,2);
+    assert.ok(sent.some(m=>m.type==='fetchImage'&&m.url===srcUrl));
+    const obs=sent.find(m=>m.type==='observe');
+    assert.equal(obs.conversation.messages[1].images[0].dataUrl,SAMPLE_PNG_DATA_URL);
+  }finally{
+    for(const fn of winListeners.get('pagehide')||[])fn();
+  }
+});
+
+test('browser-sync ingests extension dataUrl images into MediaStore and serves /api/images/:id',async()=>{
+  const core=globalThis.MemoCore;
+  const root=await mkdtemp(join(tmpdir(),'memo-browser-image-'));
+  const app=await start({port:0,dataDir:root});
+  try{
+    const extensionId='a'.repeat(32),origin='chrome-extension://'+extensionId,sourceInstanceId=randomUUID();
+    const paired=await (await fetch(app.url+'/api/browser-pair',{method:'POST',headers:{'content-type':'application/json',origin,'x-memo-extension':extensionId},body:JSON.stringify({protocol:1,sourceInstanceId})})).json();
+    const c=core.reconcile(null,{
+      id:'gemini:b299d8b43dcfd719',
+      platform:'gemini',
+      url:'https://gemini.google.com/app/b299d8b43dcfd719',
+      title:'Nano Banana Pro',
+      messages:[
+        {id:'g1',role:'user',text:'Generate image'},
+        {id:'g2',role:'assistant',text:'',images:[{source:'https://lh3.googleusercontent.com/gg-dl/sample',alt:'Nano Banana',dataUrl:SAMPLE_PNG_DATA_URL}]}
+      ]
+    });
+    const syncRes=await fetch(app.url+'/api/browser-sync',{
+      method:'POST',
+      headers:{'content-type':'application/json','x-memo-extension':extensionId,origin,authorization:'Bearer '+paired.token},
+      body:JSON.stringify({protocol:1,sourceInstanceId,change:{id:c.id,changeId:randomUUID(),sequence:1,action:'upsert',platform:'gemini',conversation:c}})
+    });
+    assert.equal(syncRes.status,200);
+    const list=await (await fetch(app.url+'/api/conversations?source=browser-gemini')).json();
+    assert.equal(list.total,1);
+    const detail=await (await fetch(app.url+'/api/conversations/'+list.items[0].id)).json();
+    assert.equal(detail.records.length,2);
+    const imgId=detail.records[1].images?.[0]?.id;
+    assert.ok(imgId,'Ingested image id missing');
+    const imgRes=await fetch(app.url+'/api/images/'+encodeURIComponent(imgId));
+    assert.equal(imgRes.status,200);
+    assert.equal(imgRes.headers.get('content-type'),'image/png');
+  }finally{await app.close();await rm(root,{recursive:true,force:true});}
 });

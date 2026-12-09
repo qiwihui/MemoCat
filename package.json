@@ -1,6 +1,6 @@
 {
   "name": "memocat",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Local-first AI chat archive, structured workbench, and cross-AI HTTP MCP memory recall.",
   "homepage": "https://memocat.qiwihui.com/",
   "repository": {

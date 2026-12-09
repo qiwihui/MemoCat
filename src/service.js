@@ -27,8 +27,18 @@ export class Service {
       try {const files=await discover(config.path,config.id);const {titles,skipped}=await readSourceIndex(config.path,config.id);
         const groups=new Map();
         for(const path of files){if(!this.sourceCurrent(config))break;this.syncState.scanned++;try{
-          const {conversation:c,modified}=await readSourceStable(path,config.id);if(!this.sourceCurrent(config))break;
-          if(c&&!skipped.has(c.meta.threadId)){c.meta.title=titles.get(c.meta.threadId)||c.meta.title;const prior=this.store.db.prepare('SELECT body FROM conversations WHERE source=? AND thread=?').get(c.meta.channelId,c.meta.threadId);const materialized=await this.media.ingest(c,prior?JSON.parse(prior.body):undefined);if(!this.sourceCurrent(config))break;const group=groups.get(c.meta.threadId)||[];group.push({conversation:materialized,modified});groups.set(c.meta.threadId,group);}
+          const read=await readSourceStable(path,config.id);if(!this.sourceCurrent(config))break;
+          const list=Array.isArray(read.conversations)?read.conversations:(read.conversation?[read.conversation]:[]);
+          for(const c of list){
+            if(!c||skipped.has(c.meta.threadId))continue;
+            c.meta.title=titles.get(c.meta.threadId)||c.meta.title;
+            const prior=this.store.db.prepare('SELECT body FROM conversations WHERE source=? AND thread=?').get(c.meta.channelId,c.meta.threadId);
+            const materialized=await this.media.ingest(c,prior?JSON.parse(prior.body):undefined);
+            if(!this.sourceCurrent(config))break;
+            const group=groups.get(c.meta.threadId)||[];
+            group.push({conversation:materialized,modified:read.modified});
+            groups.set(c.meta.threadId,group);
+          }
         }catch(e){this.syncState.issues.push({source:config.id,path,error:e.message});}}
         for(const snapshots of groups.values()){if(!this.sourceCurrent(config))break;
           // Preserve existing history if a snapshot is unreadable, while still

@@ -33,7 +33,7 @@
 
     <h2>1. Data Accessed and Stored Locally</h2>
     <ul>
-      <li><strong>User-Selected Local Folders (Desktop App)</strong>: MemoCat Desktop does not silently scan unauthorized system directories. In Mac App Store sandboxed builds, folder access is strictly read-only and granted only when you explicitly pick directories via the macOS file dialog (such as Codex, Claude Code, Grok Bot, or Antigravity log directories), persisted locally via macOS Security-Scoped Bookmarks (<code>com.apple.security.files.user-selected.read-only</code> and <code>com.apple.security.files.bookmarks.app-scope</code>).</li>
+      <li><strong>User-Selected Local Folders (Desktop App)</strong>: MemoCat Desktop does not silently scan unauthorized system directories. In Mac App Store sandboxed builds, folder access is strictly read-only and granted only when you explicitly pick directories via the macOS file dialog (such as Codex, Claude Code, Grok Bot, Antigravity, Cursor, Gemini CLI, OpenCode, or Cline log directories), persisted locally via macOS Security-Scoped Bookmarks (<code>com.apple.security.files.user-selected.read-only</code> and <code>com.apple.security.files.bookmarks.app-scope</code>).</li>
       <li><strong>Supported AI Web Pages (Browser Extension)</strong>: Content scripts execute solely on the explicit AI chat origins declared in <code>manifest.json</code>. When you click Save or enable auto-save for a specific platform, visible conversation text from the active tab is stored locally in browser <code>IndexedDB</code> and preferences in <code>chrome.storage.local</code>.</li>
       <li><strong>Local Database</strong>: Imported messages, local hash-cached images, sync state, and MCP delivery audit logs are stored exclusively on your device inside local SQLite (<code>memo.sqlite</code>).</li>
     </ul>
@@ -63,7 +63,7 @@
 
   <footer class="footer">
     <div class="shell footer-inner">
-      <span>MemoCat v0.5.0 · Privacy Policy</span>
+      <span>MemoCat v0.6.0 · Privacy Policy</span>
       <div class="footer-links">
         <a href="./">Product Home</a>
         <a href="support.html">Support</a>

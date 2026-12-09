@@ -1,3 +1,5 @@
+import {t,onLangChange,formatDate,formatTime} from './i18n.js';
+
 const host=document.getElementById('backup-panel');
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
 async function api(data){const res=await fetch('/api/browser/config',data===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),value=await res.json();if(!res.ok)throw new Error(value.error);return value;}
@@ -5,30 +7,31 @@ if(host){
  const card=el('section','','card browser-bridge-card');
  const head=el('div','','bridge-head');
  const titleWrap=el('div','','bridge-title-wrap');
- const heading=el('h2','浏览器对话归档');
- const badge=el('span','等待连接','bridge-badge');
+ const heading=el('h2',t('bridge.heading'));
+ const badge=el('span',t('bridge.badgeWait'),'bridge-badge');
  titleWrap.append(heading,badge);
  head.append(titleWrap);
 
- const desc=el('p','在 Chrome / Edge 中加载 MemoCat 扩展后，在扩展中点击「一键连接 MemoCat 并同步」即可自动完成本机配对，无需手动复制扩展 ID 或连接密钥。');
+ const desc=el('p',t('bridge.desc'));
  const form=el('form');
  const enableLabel=el('label','','bridge-toggle-row');
- const enableText=el('span','允许浏览器扩展自动连接');
+ const enableText=el('span',t('bridge.enableLabel'));
  const enabled=el('input','','switch');
  enabled.type='checkbox';
- enabled.setAttribute('aria-label','允许浏览器扩展自动连接');
+ enabled.setAttribute('aria-label',t('bridge.enableLabel'));
  enableLabel.append(enableText,enabled);
 
- const idLabel=el('label','已绑定扩展 ID');
+ const idLabel=el('label');
+ const idLabelText=document.createTextNode(t('bridge.idLabel'));
  const id=el('input','','source-input');
- id.placeholder='等待浏览器扩展发起连接…';
+ id.placeholder=t('bridge.idPlaceholder');
  id.readOnly=true;
  id.autocomplete='off';
- idLabel.append(id);
+ idLabel.append(idLabelText,id);
 
  const actions=el('div','','source-actions');
- const rotate=el('button','重置密钥','secondary');
- const disconnect=el('button','解除绑定','secondary');
+ const rotate=el('button',t('bridge.rotate'),'secondary');
+ const disconnect=el('button',t('bridge.disconnect'),'secondary');
  rotate.type='button';
  disconnect.type='button';
  actions.append(rotate,disconnect);
@@ -36,19 +39,32 @@ if(host){
  const secret=el('input');
  secret.type='hidden';
  secret.readOnly=true;
- secret.setAttribute('aria-label','浏览器连接密钥');
+ secret.setAttribute('aria-label',t('bridge.secretAria'));
 
  const stats=el('p','','source-config-stats');
  const status=el('p','','bridge-status');
  status.setAttribute('role','status');
- const note=el('p','本机监听地址：'+location.origin+'。同步后可在对话记录与记忆召回中选择网页来源。','source-config-note');
+ const note=el('p',t('bridge.note',{origin:location.origin}),'source-config-note');
 
  form.append(enableLabel,idLabel,actions);
  card.append(head,desc,form,secret,stats,status,note);
  host.append(card);
 
- let updating=false;
+ let updating=false,lastConfig=null;
+ const applyStaticLabels=()=>{
+  heading.textContent=t('bridge.heading');
+  desc.textContent=t('bridge.desc');
+  enableText.textContent=t('bridge.enableLabel');
+  enabled.setAttribute('aria-label',t('bridge.enableLabel'));
+  idLabelText.data=t('bridge.idLabel');
+  id.placeholder=t('bridge.idPlaceholder');
+  rotate.textContent=t('bridge.rotate');
+  disconnect.textContent=t('bridge.disconnect');
+  secret.setAttribute('aria-label',t('bridge.secretAria'));
+  note.textContent=t('bridge.note',{origin:location.origin});
+ };
  const render=c=>{
+  lastConfig=c;
   if(!updating){
    id.value=c.extensionId||'';
    enabled.checked=c.enabled;
@@ -56,12 +72,19 @@ if(host){
    rotate.disabled=disconnect.disabled=!c.extensionId&&!c.token;
   }
   const connected=Boolean(c.enabled&&c.extensionId);
-  badge.textContent=!c.enabled?'已关闭':connected?'● 已连接':'等待连接';
+  badge.textContent=!c.enabled?t('bridge.badgeOff'):connected?t('bridge.badgeConnected'):t('bridge.badgeWait');
   badge.classList.toggle('off',!connected);
-  stats.textContent=`已保存 ${c.conversations||0} 个网页会话 · ${c.messages||0} 条消息`;
-  const pairTime=c.lastPaired?'（配对于 '+new Date(c.lastPaired).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})+'）':'';
-  status.textContent=(!c.enabled?'已关闭浏览器扩展连接':c.extensionId?`● 已连接扩展 ${c.extensionId}${pairTime}`:'等待扩展连接（请在扩展中点击连接并同步）')+(c.lastSync?' · 最近同步 '+new Date(c.lastSync).toLocaleString('zh-CN'):' · 尚无同步记录');
+  stats.textContent=t('bridge.stats',{convs:c.conversations||0,msgs:c.messages||0});
+  const pairTime=c.lastPaired?t('bridge.pairedAt',{time:formatTime(c.lastPaired,{hour:'2-digit',minute:'2-digit',second:'2-digit'})}):'';
+  const syncPart=c.lastSync
+   ?t('bridge.lastSync',{time:formatDate(c.lastSync,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})})
+   :t('bridge.noSync');
+  status.textContent=(!c.enabled?t('bridge.statusDisabled'):c.extensionId?t('bridge.statusConnected',{id:c.extensionId,pairTime}):t('bridge.statusWaiting'))+syncPart;
  };
+ onLangChange(()=>{
+  applyStaticLabels();
+  if(lastConfig)render(lastConfig);
+ });
  async function update(patch){
   updating=true;
   enabled.disabled=rotate.disabled=disconnect.disabled=true;

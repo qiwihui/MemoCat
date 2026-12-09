@@ -22,11 +22,15 @@
 
 ### 1. 双端输入采集
 
-- **4 类本机终端 / 桌面 AI 日志（只读扫描）**
+- **8 类本机终端 / 桌面 AI 日志（只读扫描）**
   - `Codex`（默认路径 `~/.codex`）：解析 `session_meta`、`response_item` 与 `event_msg` 回退记录，排除 subagent 日志并提取输入图片。
   - `Claude Code`（默认路径 `~/.claude/projects`）：读取可见 user/assistant 文本，跳过 sidechain 记录，提取内嵌 base64 图片与长粘贴文档附件。
   - `Grok Bot`（默认路径 `~/Library/Application Support/Grok Bot`）：扫描持久化 `.blob` 副本并解析会话标题与记录。
   - `Antigravity`（默认路径 `~/.gemini/antigravity`）：读取会话转录日志，清理内部标签并跳过 subagent 记录。
+  - `Cursor`（默认路径 `~/Library/Application Support/Cursor/User/globalStorage`）：只读读取 `state.vscdb` 中 `cursorDiskKV` 的 Composer 会话与消息气泡。
+  - `Gemini CLI`（默认路径 `~/.gemini/tmp`）：读取项目 `chats/` 下的 `session-*.jsonl`、旧版 `session-*.json` 与 `checkpoint-*.json`。
+  - `OpenCode`（默认路径 `~/.local/share/opencode`）：只读兼容 `opencode.db` 的 V1（`session`/`message`/`part`）与 V2（`session_v2`/`session_message`）表结构。
+  - `Cline`（默认路径 `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/tasks`）：优先读取 `ui_messages.json`（回退 `api_conversation_history.json`）并过滤工具调用噪音。
   - 支持流式逐行大日志解析、读前/读后文件身份与修改时间校验、多副本快照合并去重，以及本地哈希图片缓存（PNG/JPEG/GIF/WebP，单张上限 32 MB）。
   - 定时自动同步支持 1–1440 分钟间隔配置（默认 5 分钟），应用退出不后台唤醒，关闭来源不删除已存档记录。
 
@@ -102,7 +106,7 @@ npm run build:extension
 ## 首次使用
 
 1. 运行桌面版或 `npm start` 打开 `http://127.0.0.1:3792`。
-2. 在左侧导航进入 **数据管道**，展开 `Codex`、`Claude Code`、`Grok Bot` 或 `Antigravity`，选择或核对来源目录后开启开关并点击「立即同步」。
+2. 在左侧导航进入 **数据管道**，展开 `Codex`、`Claude Code`、`Grok Bot`、`Antigravity`、`Cursor`、`Gemini CLI`、`OpenCode` 或 `Cline`，选择或核对来源目录后开启开关并点击「立即同步」。
 3. 在 **会话工作台** 浏览结构化对话，或按下 `⌘K` 搜索历史内容。
 4. 在 **记忆召回** 沙盒中输入查询问题并补充同义关键词，验证命中的上下文片段与 Token 预算占用。
 5. 如需在其他 AI 工具中调用记忆，在 **数据管道 → 输出 · 本机 MCP 服务端点** 中开启对应客户端并配置允许读取的来源白名单。
@@ -126,7 +130,7 @@ url = "http://127.0.0.1:3792/mcp/codex"
 claude mcp add --transport http --scope user memocat http://127.0.0.1:3792/mcp/claude-code
 ```
 
-- **其他本机 HTTP MCP 客户端**（需先在数据管道中启用 `其他本机 AI` 端点）：
+- **Antigravity 与其他本机 HTTP MCP 客户端**：内置 `Antigravity`（`/mcp/antigravity`）与 `其他本机 AI`（`/mcp/other-local`）端点，并支持在 **数据管道** 页面按名称创建自定义端点 `/mcp/<custom-id>`：
 
 ```json
 {
@@ -152,7 +156,7 @@ claude mcp add --transport http --scope user memocat http://127.0.0.1:3792/mcp/c
 - **隐私与访问控制**：
   - 无用户账号、无云端服务器、无第三方统计或遥测 SDK（见 [docs/privacy-policy.md](docs/privacy-policy.md)）。
   - HTTP 服务严格校验 `Host`、`Origin` 与 `Sec-Fetch-Site`；扩展同步请求校验 32 位扩展 ID 与本机生成的 256 位随机 Bearer 密钥。
-- **已知边界（v0.5.0）**：
+- **已知边界（v0.6.0）**：
   - 本地 `memo.sqlite` 与扩展导出的 JSON 备份以明文存储对话文本，当前未在应用层额外加密，请配合操作系统磁盘加密与文件权限管理。
   - 浏览器扩展仅采集当前网页 DOM 中已加载的文字内容，不调用聊天平台私有接口拉取未展开的历史，也不自动下载远程图片或音视频。
   - 暂不自动删除源文件已移除的旧记录；对已损坏的日志行会保留上次成功导入的版本。

@@ -2,7 +2,7 @@
    Start a browser with --load-extension=<absolute extension path> --remote-debugging-port=0,
    then pass the port from its temporary DevToolsActivePort file. */
 import assert from 'node:assert/strict';
-import {writeFile,mkdtemp,rm} from 'node:fs/promises';
+import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {start} from '../src/server.js';
@@ -31,7 +31,18 @@ const target=await browser.send('Target.createTarget',{url:'about:blank'});let p
 const page=await CDP.connect(pageTarget.webSocketDebuggerUrl);connections.push(page);let fixtureHTML='',contentContext;const contexts=[];
 page.on('Runtime.executionContextCreated',({context})=>{contexts.push(context);if(context.name===extensionId||context.origin==='chrome-extension://'+extensionId)contentContext=context.id;});
 page.on('Runtime.executionContextsCleared',()=>{contexts.length=0;contentContext=undefined;});page.on('Runtime.exceptionThrown',e=>errors.push(e.exceptionDetails.text));await page.send('Runtime.enable');await page.send('Page.enable');
-page.on('Fetch.requestPaused',event=>{void page.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body:Buffer.from(event.resourceType==='Document'?fixtureHTML:'').toString('base64')});});await page.send('Fetch.enable',{patterns:[{urlPattern:'*'}]});
+const samplePng=await readFile(resolve('extension/icons/icon128.png'));
+page.on('Fetch.requestPaused',event=>{
+  if(event.request.url==='https://gemini.google.com/generated-sample.png'){
+    void page.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'image/png'}],body:samplePng.toString('base64')});
+    return;
+  }
+  if(event.request.url.startsWith('https://www.gstatic.com/')){
+    void page.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'image/png'}],body:samplePng.toString('base64')});
+    return;
+  }
+  void page.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body:Buffer.from(event.resourceType==='Document'?fixtureHTML:'').toString('base64')});
+});await page.send('Fetch.enable',{patterns:[{urlPattern:'*'}]});
 const fixtures=[
  ['chatgpt','https://chatgpt.com/c/fixture','<div data-message-id="q1" data-content-search-unit-key="q1:user"><p>数据库选型 SQLite</p><button>复制</button></div><div data-message-id="a1" data-content-search-unit-key="a1:assistant"><div class="markdown"><p>本机归档，保留全文检索。</p><pre>const safe = "&lt;script&gt;";</pre></div></div>'],
  ['claude','https://claude.ai/chat/fixture','<div data-testid="user-message">Claude question</div><div class="font-claude-response">Claude answer</div>'],
@@ -167,6 +178,36 @@ try{
  assert.equal(afterSidebar.messages[1].text,'Grok answer v2');
  await call('settings',{patch:{autoSave:true}});
  console.log('Verified Grok paired extraction and end-to-end recapture');
+ // Verify Gemini image-only generated-image capture, extension rendering, and desktop App media sync
+ fixtureHTML='<!doctype html><html><head><title>Nano Banana Pro</title></head><body><style>user-query,model-response{display:contents}</style><user-query><div class="query-content"><div class="query-text-line">Draw Nano Banana Pro comic</div></div></user-query><model-response><div class="response-container"><img src="https://www.gstatic.com/lamda/images/sparkle_v2.png" style="width:24px;height:24px"><generated-image><single-image><button class="image-button"><img src="https://gemini.google.com/generated-sample.png" alt="Nano Banana Pro"></button></single-image></generated-image><message-content><div class="markdown-main-panel"></div></message-content></div></model-response></body></html>';
+ await page.send('Page.bringToFront');
+ await page.send('Page.navigate',{url:'https://gemini.google.com/app/b299d8b43dcfd719'});
+ let imgConv;
+ for(let i=0;i<60;i++){await sleep(150);imgConv=await call('read',{id:'gemini:b299d8b43dcfd719'});if(imgConv.data)break;}
+ assert.ok(imgConv.data,'Gemini generated-image capture missing');
+ assert.equal(imgConv.data.messages.length,2);
+ assert.equal(imgConv.data.messages[1].text,'');
+ assert.equal(imgConv.data.messages[1].images.length,1);
+ assert.ok(imgConv.data.messages[1].images[0].dataUrl?.startsWith('data:image/'),'Gemini image dataUrl missing');
+ await ui.send('Page.navigate',{url:'chrome-extension://'+extensionId+'/library.html'});
+ await until(()=>ui.evaluate(`!!document.querySelector('.conversation[data-id="gemini:b299d8b43dcfd719"]')`));
+ await ui.evaluate(`document.querySelector('.conversation[data-id="gemini:b299d8b43dcfd719"]').click()`);
+ await until(()=>ui.evaluate(`document.querySelectorAll('.message-image img').length===1 && document.querySelector('.message-image img').src.startsWith('data:image/')`));
+ await ui.send('Page.navigate',{url:'chrome-extension://'+extensionId+'/sidebar.html'});
+ await until(()=>ui.evaluate(`!!document.querySelector('.cm-memory-card[data-id="gemini:b299d8b43dcfd719"]')`));
+ await ui.evaluate(`document.querySelector('.cm-memory-card[data-id="gemini:b299d8b43dcfd719"]').click()`);
+ await until(()=>ui.evaluate(`document.querySelectorAll('.cm-msg-image img').length===1 && document.querySelector('.cm-msg-image img').src.startsWith('data:image/')`));
+ await call('sync');
+ const appGeminiList=await (await fetch(app.url+'/api/conversations?source=browser-gemini')).json();
+ const appImgConv=appGeminiList.items.find(i=>i.thread.endsWith(':gemini:b299d8b43dcfd719'));
+ assert.ok(appImgConv,'Desktop synced Gemini image conversation missing');
+ const appImgDetail=await (await fetch(app.url+'/api/conversations/'+appImgConv.id)).json();
+ const mediaId=appImgDetail.records[1]?.images?.[0]?.id;
+ assert.ok(mediaId,'Desktop MediaStore image id missing');
+ assert.equal((await fetch(app.url+'/api/images/'+encodeURIComponent(mediaId))).status,200);
+ await call('delete',{id:'gemini:b299d8b43dcfd719'});
+ await call('sync');
+ console.log('Verified Gemini generated-image capture, extension preview, and desktop media sync');
  await page.send('Fetch.disable');
  await page.send('Page.navigate',{url:app.url+'/#connections'});
  // Verify that when the connections page is already open, disconnecting and re-pairing from the extension dynamically updates the app UI without reload.

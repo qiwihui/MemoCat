@@ -16,7 +16,7 @@ MemoCat 采用**纯本机离线架构**。我们不设云端账号体系，不�
 
 ### 2. 数据读取与本地存储
 - **用户主动授权的本机目录（桌面端）**：
-  桌面应用不会静默扫描未授权的系统目录。在 Mac App Store 沙盒环境下，仅当您通过原生文件选择器主动授予目录访问权限后，应用才以只读方式读取该目录中的 AI 工具本地日志（如 Codex、Claude Code、Grok Bot、Antigravity），并通过 macOS Security-Scoped Bookmark 在本机持久化保留该目录的只读授权。
+  桌面应用不会静默扫描未授权的系统目录。在 Mac App Store 沙盒环境下，仅当您通过原生文件选择器主动授予目录访问权限后，应用才以只读方式读取该目录中的 AI 工具本地日志（如 Codex、Claude Code、Grok Bot、Antigravity、Cursor、Gemini CLI、OpenCode、Cline），并通过 macOS Security-Scoped Bookmark 在本机持久化保留该目录的只读授权。
 - **网页对话采集（浏览器扩展）**：
   扩展仅在 `manifest.json` 明确列出的 AI 对话网页域名运行页面脚本，并在您点击保存或主动开启对应站点自动保存时，提取当前页面已加载的对话文本与标题，保存于浏览器本机 IndexedDB 与 `chrome.storage.local`。
 - **本机资料库存储**：
@@ -43,7 +43,7 @@ MemoCat is built with a **local-first, offline-only architecture**. MemoCat has 
 
 ### 2. Data Accessed and Stored Locally
 - **User-Selected Local Folders (Desktop App)**:
-  MemoCat Desktop only reads local AI conversation directories that you explicitly authorize through the macOS file open dialog (such as Codex, Claude Code, Grok Bot, or Antigravity log directories). In Mac App Store sandboxed builds, folder access is strictly read-only and persisted locally via macOS Security-Scoped Bookmarks (`com.apple.security.files.user-selected.read-only` and `com.apple.security.files.bookmarks.app-scope`).
+  MemoCat Desktop only reads local AI conversation directories that you explicitly authorize through the macOS file open dialog (such as Codex, Claude Code, Grok Bot, Antigravity, Cursor, Gemini CLI, OpenCode, or Cline log directories). In Mac App Store sandboxed builds, folder access is strictly read-only and persisted locally via macOS Security-Scoped Bookmarks (`com.apple.security.files.user-selected.read-only` and `com.apple.security.files.bookmarks.app-scope`).
 - **Supported AI Web Pages (Browser Extension)**:
   Content scripts execute solely on the explicit AI chat origins declared in `manifest.json`. When you manually click Save or opt in to auto-save for a specific site, visible conversation text from the active tab is stored locally in the browser's `IndexedDB` and preferences in `chrome.storage.local`.
 - **Local Database**:

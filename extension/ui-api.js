@@ -1,11 +1,13 @@
-export async function call(type,args={}){let response;try{if(!chrome.runtime?.id)throw new Error('Extension context invalidated');response=await chrome.runtime.sendMessage({type,...args});}catch(error){if(/extension (?:context|content) invalidated/i.test(error.message))throw new Error('扩展已更新，请关闭并重新打开此扩展页面；AI 对话页面请刷新后再保存');throw error;}if(!response?.ok)throw new Error(response?.error||'后台未响应，请在扩展管理页重新加载');return response.data;}
+const T=(key,params)=>globalThis.MemoI18n?globalThis.MemoI18n.t(key,params):key;
+export async function call(type,args={}){let response;try{if(!chrome.runtime?.id)throw new Error('Extension context invalidated');response=await chrome.runtime.sendMessage({type,...args});}catch(error){if(/extension (?:context|content) invalidated/i.test(error.message))throw new Error(T('err.extUpdatedPage'));throw error;}if(!response?.ok)throw new Error(response?.error||T('err.bgNoReply'));return response.data;}
 export const element=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
 export function download(text,name,type='application/json'){const url=URL.createObjectURL(new Blob([text],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
-export const platform=id=>MemoCore.platforms.find(p=>p.id===id)?.name||id;
-export const date=value=>new Date(value).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+export const platform=id=>globalThis.MemoI18n?globalThis.MemoI18n.platformName(id):(MemoCore.platforms.find(p=>p.id===id)?.name||id);
+export const date=value=>globalThis.MemoI18n?globalThis.MemoI18n.formatDate(value):new Date(value).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 
 const EXT_THEME_KEY='memocat-ext-theme';
-export const themeLabels={system:'系统',light:'浅色',dark:'深色'};
+export const themeLabel=pref=>T('theme.'+pref);
+export const themeLabels={get system(){return themeLabel('system');},get light(){return themeLabel('light');},get dark(){return themeLabel('dark');}};
 const validTheme=v=>['system','light','dark'].includes(v)?v:'system';
 const darkQuery=typeof window!=='undefined'&&window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
 
@@ -53,6 +55,7 @@ export function initTheme(onChange){
       const next=order[(order.indexOf(readThemePref())+1)%order.length];
       return setThemePref(next,onChange);
     },
-    set:pref=>setThemePref(pref,onChange)
+    set:pref=>setThemePref(pref,onChange),
+    refresh:()=>applyThemePref(readThemePref(),onChange)
   };
 }

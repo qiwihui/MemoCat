@@ -5,6 +5,44 @@
     if(!n||n.hidden||n.closest('[hidden],[aria-hidden="true"]'))return false;
     return n.getClientRects().length>0||[...n.querySelectorAll('*')].some(child=>!child.closest('[hidden],[aria-hidden="true"]')&&child.getClientRects().length>0);
   }
+  function queryDeep(root,selector){
+    const out=[];
+    const walk=node=>{
+      if(!node)return;
+      for(const ch of node.children||[]){
+        if(ch.matches?.(selector))out.push(ch);
+        if(ch.shadowRoot)walk(ch.shadowRoot);
+        walk(ch);
+      }
+    };
+    if(root?.shadowRoot)walk(root.shadowRoot);
+    walk(root);
+    return out;
+  }
+  const IMG_CHROME_SEL='nav, header, .thinking-container, .think-stage, model-thoughts, [class*="deepThinkContent-"], [data-testid="thought-container"], [data-testid="grok-thought"], .response-footer, message-actions, .feedback-buttons, [data-testid="message-actions"], .avatar, .user-avatar, .profile-picture, [class*="avatar"], [class*="favicon"]';
+  function extractImagesFromNode(node,platformId,imageElements){
+    const imgs=queryDeep(node,'img');
+    const items=[],seen=new Set();
+    for(const img of imgs){
+      if(!isVisible(img))continue;
+      if(img.closest?.(IMG_CHROME_SEL))continue;
+      const src=String(img.currentSrc||img.src||img.getAttribute?.('src')||'').trim();
+      if(!src||src.startsWith('data:image/svg+xml'))continue;
+      if(!/^(?:https:\/\/|blob:|data:image\/)/i.test(src))continue;
+      if(/gstatic\.com\/lamda\/images\//i.test(src)||/fonts\.gstatic\.com/i.test(src)||/googleusercontent\.com\/a(?:-|\b|\/)/i.test(src)||/googleusercontent\.com\/image_generation_content\//i.test(src)||/=s(?:16|20|24|28|32|36|40|48)-c\b/i.test(src))continue;
+      if(typeof img.complete==='boolean'&&img.complete&&typeof img.naturalWidth==='number'&&img.naturalWidth===0)continue;
+      if(typeof img.naturalWidth==='number'&&img.naturalWidth>0&&typeof img.naturalHeight==='number'&&img.naturalHeight>0&&Math.max(img.naturalWidth,img.naturalHeight)<64)continue;
+      const rect=img.getBoundingClientRect?.();
+      if(rect&&rect.width>0&&rect.height>0&&Math.max(rect.width,rect.height)<48&&!img.closest?.('generated-image, single-image, single-image-viewer, image-generation-card, user-query-file-preview, [class*="generated-image"], [class*="image-preview"]'))continue;
+      if(seen.has(src))continue;
+      seen.add(src);
+      const alt=String(img.alt||img.getAttribute?.('alt')||img.getAttribute?.('aria-label')||'').trim().slice(0,240)||'对话图片';
+      if(imageElements instanceof Map)imageElements.set(src,img);
+      if(src.startsWith('data:image/'))items.push({dataUrl:src,alt,source:'data:'+MemoCore.hash(src)});
+      else items.push({source:src,alt});
+    }
+    return items;
+  }
   const GROK_USER_SEL='[data-message-author-role="user"],[data-testid="user-message"],[data-role="user"]';
   const GROK_ASST_SEL='[data-message-author-role="assistant"],[data-testid="assistant-message"],[data-role="assistant"]';
   const GROK_ASST_HINT_SEL=GROK_ASST_SEL+',.response-content-markdown,button[aria-label*="Regenerate" i],button[aria-label*="重新生成"],button[aria-label*="Retry" i],button[aria-label*="重试"],button[aria-label*="Like" i],button[aria-label*="Dislike" i],button[aria-label*="Good response" i],button[aria-label*="Bad response" i],button[aria-label*="Upvote" i],button[aria-label*="Downvote" i]';
@@ -232,16 +270,17 @@
     clone.querySelectorAll('p,div,li,h1,h2,h3,blockquote,tr').forEach(n=>n.append(node.ownerDocument.createTextNode('\n')));
     return clone.textContent.replace(/\u00a0/g,' ').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
   }
-  function pushMessage(messages,counts,platformId,native,role,text){
-    const base=native?`${platformId}:dom:${native}:${role}`:`${platformId}:text:${MemoCore.hash(role+'\n'+text)}`;
-    const count=counts.get(base)||0;counts.set(base,count+1);messages.push({id:base+':'+count,role,text});
+  function pushMessage(messages,counts,platformId,native,role,text,images){
+    const imgKey=images?.length?'\n'+images.map(i=>i.source||i.dataUrl||i.alt).join('\n'):'';
+    const base=native?`${platformId}:dom:${native}:${role}`:`${platformId}:text:${MemoCore.hash(role+'\n'+text+imgKey)}`;
+    const count=counts.get(base)||0;counts.set(base,count+1);messages.push({id:base+':'+count,role,text,...(images?.length?{images}:{})});
   }
-  function extract(doc,url,draftId){const p=MemoCore.platformFor(url);if(!p)throw new Error('当前不是支持的 AI 聊天页面');const r=rules[p.id];
+  function extract(doc,url,draftId,opts={}){const p=MemoCore.platformFor(url);if(!p)throw new Error('当前不是支持的 AI 聊天页面');const r=rules[p.id];
     const candidates=[...doc.querySelectorAll(r.containers)].filter(n=>!n.parentElement?.closest(r.containers));
     const messages=[],counts=new Map();for(const n of candidates){if(!isVisible(n))continue;
-      const role=r.role(n);if(!['user','assistant'].includes(role))continue;const body=r.body(n),text=Array.isArray(body)?(body.length?body.map(textOf).filter(Boolean).join('\n\n'):textOf(n)):textOf(body);if(!text)continue;
+      const role=r.role(n);if(!['user','assistant'].includes(role))continue;const body=r.body(n),text=Array.isArray(body)?(body.length?body.map(textOf).filter(Boolean).join('\n\n'):textOf(n)):textOf(body);const images=extractImagesFromNode(n,p.id,opts?.imageElements);if(!text&&!images.length)continue;
       const native=n.getAttribute('data-message-id')||n.closest('[data-message-id]')?.getAttribute('data-message-id')||n.getAttribute('data-content-search-unit-key')||n.getAttribute('data-msgid')||n.getAttribute('data-chat-question-wrap')||n.getAttribute('data-chat-answers-wrap')||n.id;
-      pushMessage(messages,counts,p.id,native,role,text);
+      pushMessage(messages,counts,p.id,native,role,text,images);
     }
     if((!messages.length||!messages.some(m=>m.role==='user')||!messages.some(m=>m.role==='assistant'))&&typeof r.fallback==='function'){
       const fb=r.fallback(doc);
@@ -249,15 +288,15 @@
       const curHasUser=messages.some(m=>m.role==='user'),curHasAsst=messages.some(m=>m.role==='assistant');
       if(fb.length&&(!messages.length||(fbHasUser&&fbHasAsst)||(!curHasUser&&fbHasUser)||(!curHasAsst&&fbHasAsst))){
         messages.length=0;counts.clear();
-        for(const m of fb)pushMessage(messages,counts,p.id,m.native,m.role,m.text);
+        for(const m of fb)pushMessage(messages,counts,p.id,m.native,m.role,m.text,m.images);
       }
     }
     if(!messages.length)throw new Error('尚未找到对话消息；请打开具体对话，或等待页面加载。若页面已更新，请反馈适配问题。');
-    const firstQuestion=messages.find(m=>m.role==='user')?.text;
-    const rawTitle=doc.querySelector('[data-testid="conversation-title"], [data-testid="chat-title"]')?.textContent||doc.title||messages.find(m=>m.role==='user')?.text;
+    const firstQuestion=messages.find(m=>m.role==='user'&&m.text)?.text;
+    const rawTitle=doc.querySelector('[data-testid="conversation-title"], [data-testid="chat-title"]')?.textContent||doc.title||messages.find(m=>m.role==='user'&&m.text)?.text;
     let title=(rawTitle||'未命名对话').replace(/\s*[-–|·\/]\s*(ChatGPT|Claude|Gemini|DeepSeek|Kimi|豆包|腾讯元宝|千问|Grok|X).*$/i,'').trim();if(!title||title.toLowerCase()==='x'||MemoCore.platforms.some(p=>p.name.toLowerCase()===title.toLowerCase()))title=firstQuestion?.slice(0,80)||title||'未命名对话';
     return MemoCore.validateConversation({id:MemoCore.conversationKey(url)||`${p.id}:draft:${draftId}`,platform:p.id,url,title,messages});
   }
-  function streaming(doc){return !!doc.querySelector('[data-is-streaming="true"], [data-testid="stop-button"], [data-testid="stop-response"], button[aria-label="Stop generating"], button[aria-label="停止生成"], button[aria-label="Stop" i], button[aria-label="Stop response" i], button[aria-label="停止回答"], [data-testid="grokStop"], .result-streaming, .ds-stop-button');}
+  function streaming(doc){return !!doc.querySelector('[data-is-streaming="true"], [data-testid="stop-button"], [data-testid="stop-response"], button[aria-label="Stop generating"], button[aria-label="停止生成"], button[aria-label="Stop" i], button[aria-label="Stop response" i], button[aria-label="停止回答"], [data-testid="grokStop"], .result-streaming, .ds-stop-button, generated-image [aria-busy="true"], .image-generation-loading');}
   globalThis.MemoAdapters={extract,textOf,streaming,rules};
 })();

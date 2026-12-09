@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "MemoCat · AI 对话归档"
+  },
+  "extDescription": {
+    "message": "在本机保存、搜索和导出 AI 对话，可选择同步到 MemoCat 桌面资料库。"
+  },
+  "actionTitle": {
+    "message": "MemoCat"
+  }
+}

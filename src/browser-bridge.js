@@ -1,4 +1,4 @@
-import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import '../extension/lib/core.js';
 const core=globalThis.MemoCore;
 export const BROWSER_SOURCES=core.platforms.map(p=>'browser-'+p.id);
@@ -33,15 +33,30 @@ function bearerMatches(header,token){if(typeof header!=='string'||!token)return 
 export function authorizeBrowser(req,store){const c=browserConfig(store);const origin=req.headers.origin,extension='chrome-extension://'+c.extensionId;
   if(!c.enabled||!c.extensionId||origin&&origin!==extension||req.headers['x-memo-extension']!==c.extensionId||!bearerMatches(req.headers.authorization,c.token))return false;return true;
 }
-export function applyBrowserChange(store,input){if(!input||input.protocol!==1||typeof input.sourceInstanceId!=='string'||!/^[0-9a-f-]{36}$/.test(input.sourceInstanceId))throw new Error('浏览器同步协议或来源实例无效');
+export async function applyBrowserChange(store,input,media=null){if(!input||input.protocol!==1||typeof input.sourceInstanceId!=='string'||!/^[0-9a-f-]{36}$/.test(input.sourceInstanceId))throw new Error('浏览器同步协议或来源实例无效');
   const c=input.change;if(!c||typeof c.id!=='string'||c.id.length>600||typeof c.changeId!=='string'||!/^[0-9a-f-]{36}$/.test(c.changeId)||!Number.isSafeInteger(c.sequence)||c.sequence<1||!['upsert','delete'].includes(c.action)||!core.platforms.some(p=>p.id===c.platform)||!c.id.startsWith(c.platform+':'))throw new Error('浏览器变更格式无效');
   const conversation=c.action==='upsert'?core.validateConversation(c.conversation):null;if(conversation&&(conversation.id!==c.id||conversation.platform!==c.platform))throw new Error('浏览器对话身份不符');
   store.db.exec('CREATE TABLE IF NOT EXISTS browser_sync_cursors(instance TEXT NOT NULL,conversation TEXT NOT NULL,sequence INTEGER NOT NULL,change TEXT NOT NULL,PRIMARY KEY(instance,conversation))');
   const prior=store.db.prepare('SELECT sequence,change FROM browser_sync_cursors WHERE instance=? AND conversation=?').get(input.sourceInstanceId,c.id);
   if(prior&&prior.sequence>=c.sequence)return {changeId:c.changeId,duplicate:true};
   const source='browser-'+c.platform,thread=input.sourceInstanceId+':'+c.id;
-  if(conversation){const meta={channelId:source,threadId:thread,title:conversation.title,createdAt:conversation.createdAt,lastActiveAt:conversation.updatedAt,sourcePath:conversation.url};
-    store.save({meta,records:conversation.messages.map((m,seq)=>({id:m.id||'message-'+seq,seq,role:m.role,text:m.text,ts:m.at||conversation.updatedAt,sourceRef:conversation.url}))});
+  if(conversation){
+    const meta={channelId:source,threadId:thread,title:conversation.title,createdAt:conversation.createdAt,lastActiveAt:conversation.updatedAt,sourcePath:conversation.url};
+    const recordConv={meta,records:conversation.messages.map((m,seq)=>{
+      const rec={id:m.id||'message-'+seq,seq,role:m.role,text:m.text,ts:m.at||conversation.updatedAt,sourceRef:conversation.url};
+      if(m.images?.length){
+        rec.images=m.images.map(img=>({key:createHash('sha256').update(img.source||img.dataUrl||img.alt||'image').digest('hex'),source:img.dataUrl||img.source||'',alt:img.alt||'对话图片',markers:[]}));
+      }
+      return rec;
+    })};
+    let materialized=recordConv;
+    if(media&&recordConv.records.some(r=>r.images?.length)){
+      const priorRow=store.db.prepare('SELECT body FROM conversations WHERE source=? AND thread=?').get(source,thread);
+      materialized=await media.ingest(recordConv,priorRow?JSON.parse(priorRow.body):undefined);
+      const latest=store.db.prepare('SELECT sequence FROM browser_sync_cursors WHERE instance=? AND conversation=?').get(input.sourceInstanceId,c.id);
+      if(latest&&latest.sequence>=c.sequence)return {changeId:c.changeId,duplicate:true};
+    }
+    store.save(materialized);
   }else store.db.prepare('DELETE FROM conversations WHERE source=? AND thread=?').run(source,thread);
   // Store.save and deletion are idempotent. A crash before cursor commit replays the same change.
   store.db.prepare('INSERT INTO browser_sync_cursors VALUES(?,?,?,?) ON CONFLICT(instance,conversation) DO UPDATE SET sequence=excluded.sequence,change=excluded.change').run(input.sourceInstanceId,c.id,c.sequence,c.changeId);

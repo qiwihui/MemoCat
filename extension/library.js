@@ -1,5 +1,6 @@
 import {call,element as el,download,platform,date,initTheme,themeLabels} from './ui-api.js';
 const $=id=>document.getElementById(id);
+const t=(k,p)=>MemoI18n.t(k,p);
 let state,selected=null,current=null,offset=0,listing=0,reading=0,loadTimer,quickRange='';
 
 const themeApi=initTheme((pref,effective)=>{
@@ -17,11 +18,11 @@ const themeApi=initTheme((pref,effective)=>{
 
 $('library-theme-toggle').onclick=async()=>{
   const next=await themeApi.cycle();
-  toast(`外观已切换为：${themeLabels[next.pref]}`);
+  toast(t('theme.switched',{label:themeLabels[next.pref]}));
 };
 $('library-theme-select').onchange=async e=>{
   await themeApi.set(e.target.value);
-  toast(`外观已切换为：${themeLabels[e.target.value]}`);
+  toast(t('theme.switched',{label:themeLabels[e.target.value]}));
 };
 
 const toast=message=>{
@@ -49,13 +50,68 @@ function formatDay(iso){
   if(!iso)return '';
   const d=new Date(iso);
   if(Number.isNaN(d.getTime()))return '';
-  return d.toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'});
+  return MemoI18n.formatDateOnly(d);
 }
 
 function formatPromptText(c){
   let qNum=0;
-  const turns=c.messages.map(m=>`${m.role==='user'?`[提问 #${++qNum}]`:'[AI 回复]'}\n${m.text}`).join('\n\n');
-  return `以下是来自 MemoCat 扩展的对话上下文（平台：${platform(c.platform)}）：\n\n<conversation_context title="${c.title||'未命名对话'}" url="${c.url||''}">\n${turns}\n</conversation_context>\n\n请基于以上上下文继续协助我：`;
+  const turns=c.messages.map(m=>{
+    const imgs=(m.images||[]).map(i=>`${t('err.imagePreviewTag').replace(/\]$/,'')}: ${(i.alt||t('sidebar.imageAltDefault')).replace(/[\r\n\]]+/g,' ')}]`).join('\n');
+    const text=[m.text,imgs].filter(Boolean).join('\n');
+    return `${m.role==='user'?`[${t('sidebar.questionNum',{num:++qNum})}]`:`[${t('sidebar.aiReply')}]`}\n${text}`;
+  }).join('\n\n');
+  return `${t('sidebar.promptHeader',{platform:platform(c.platform)})}\n\n<conversation_context title="${c.title||t('sidebar.untitled')}" url="${c.url||''}">\n${turns}\n</conversation_context>\n\n${t('sidebar.promptFooter')}`;
+}
+
+function openImageLightbox(img){
+  let box=document.getElementById('image-lightbox');
+  if(!box){
+    box=el('div','image-lightbox');box.id='image-lightbox';box.hidden=true;
+    const inner=el('div','image-lightbox-card');
+    const full=document.createElement('img');full.className='image-lightbox-img';
+    const bar=el('div','image-lightbox-bar');
+    const dlBtn=el('button','secondary',t('sidebar.downloadImage'));dlBtn.type='button';
+    const closeBtn=el('button','secondary',t('sidebar.closeBtn'));closeBtn.type='button';
+    bar.append(dlBtn,closeBtn);inner.append(full,bar);box.append(inner);
+    document.body.append(box);
+    const close=()=>{box.hidden=true;document.removeEventListener('keydown',onKey);};
+    const onKey=e=>{if(e.key==='Escape')close();};
+    box._open=(src,alt)=>{
+      dlBtn.textContent=t('sidebar.downloadImage');
+      closeBtn.textContent=t('sidebar.closeBtn');
+      full.src=src;full.alt=alt||t('sidebar.imageAltDefault');
+      dlBtn.onclick=()=>{
+        const ext=/^data:image\/([a-z0-9]+)/i.exec(src)?.[1]?.replace('jpeg','jpg')||'png';
+        const a=document.createElement('a');a.href=src;a.download=filename(alt||'memocat-image')+'.'+ext;a.click();
+      };
+      box.hidden=false;
+      document.addEventListener('keydown',onKey);
+      closeBtn.focus();
+    };
+    closeBtn.onclick=close;
+    box.onclick=e=>{if(e.target===box)close();};
+  }
+  box._open(img.dataUrl,img.alt);
+}
+
+function renderMessageImages(images){
+  const wrap=el('div','message-images');
+  for(const img of images){
+    const fig=el('figure','message-image');
+    if(img.dataUrl&&img.dataUrl.startsWith('data:image/')){
+      const altText=img.alt||t('sidebar.imageAltDefault');
+      const btn=el('button','image-thumb-btn');btn.type='button';btn.title=t('sidebar.zoomImageTitle');btn.setAttribute('aria-label',t('sidebar.zoomImageAria',{alt:altText}));
+      const elImg=document.createElement('img');elImg.src=img.dataUrl;elImg.alt=altText;elImg.loading='lazy';
+      btn.append(elImg);
+      btn.onclick=()=>openImageLightbox(img);
+      fig.append(btn);
+    }else{
+      fig.classList.add('image-unavailable');
+      fig.append(el('strong','',img.alt||t('sidebar.imageAltDefault')),el('small','',img.reason||t('content.imgUnavailable')));
+    }
+    wrap.append(fig);
+  }
+  return wrap;
 }
 
 function appendHighlighted(container,text,query){
@@ -83,7 +139,7 @@ function route(){
   $('archive').hidden=page!=='library';
   $('connections').hidden=page!=='connections';
   $('settings').hidden=page!=='settings';
-  const titles={library:'对话工作台',connections:'采集与桌面同步',settings:'存储与设置'};
+  const titles={library:t('library.navLibrary'),connections:t('library.navConnections'),settings:t('library.navSettings')};
   $('page-title').textContent=titles[page];
   for(const a of document.querySelectorAll('[data-nav]')){
     const active=a.dataset.nav===page;
@@ -95,10 +151,10 @@ function route(){
 window.addEventListener('hashchange',route);
 route();
 
-async function refreshState(){
-  state=await call('state');
+function renderStateUI(){
+  if(!state)return;
   const {conversations=0,todayNew=0,messages=0,platforms=0,bytes=0}=state.stats||{};
-  $('summary').textContent=`${conversations} 段对话 · ${messages} 条消息 · ${platforms} 个平台`;
+  $('summary').textContent=t('library.summaryText',{convs:conversations,msgs:messages,plats:platforms});
   $('nav-count').textContent=String(conversations);
   $('stat-conversations').textContent=String(conversations);
   $('stat-today').textContent=String(todayNew);
@@ -106,13 +162,13 @@ async function refreshState(){
   $('stat-storage').textContent=formatBytes(bytes);
 
   const autoSave=Boolean(state.settings.autoSave);
-  $('capture-status').textContent=autoSave?'● 自动保存已开启':'手动保存';
+  $('capture-status').textContent=t(autoSave?'library.captureAuto':'library.captureManual');
   $('capture-status').classList.toggle('active',autoSave);
   $('auto-save').checked=autoSave;
   $('platform-global-paused').hidden=autoSave;
   $('extension-id').value=state.extensionId||'';
-  $('about-version').textContent=state.version||'0.5.0';
-  $('sidebar-version').textContent=`MemoCat · ${state.version||'0.5.0'}`;
+  $('about-version').textContent=state.version||'0.6.0';
+  $('sidebar-version').textContent=`MemoCat · ${state.version||'0.6.0'}`;
   syncPlatformFilter(state.platformCounts||{});
 
   for(const input of document.querySelectorAll('[data-platform]')){
@@ -128,46 +184,51 @@ async function refreshState(){
   if(document.activeElement!==$('sync-url'))$('sync-url').value=s.url||'http://127.0.0.1:3792';
   $('sync-token').value=s.token||'';
   $('sync-enabled').checked=Boolean(s.enabled);
-  $('conn-saved-count').textContent=`已保存 ${conversations} 段对话`;
-  $('connect-app').textContent=connected?'重新连接并同步':'一键连接 MemoCat 并同步';
+  $('conn-saved-count').textContent=t('sidebar.savedSummary',{count:conversations});
+  $('connect-app').textContent=t(connected?'library.reconnectAndSync':'sidebar.connectAndSyncBtn');
   $('open-desktop-web').hidden=!connected;
   $('disconnect-app').hidden=!connected&&!s.enabled;
-  $('sync-badge').textContent=connected?'● 已连接':'待连接';
+  $('sync-badge').textContent=t(connected?'library.badgeConnected':'library.badgePending');
   $('nav-sync-dot').classList.toggle('connected',connected);
-  $('sidebar-sync-tag').textContent=connected?'● 已连接桌面端':'● 本地存储';
+  $('sidebar-sync-tag').textContent=t(connected?'library.sidebarConnectedTag':'library.sidebarLocalTag');
   $('sidebar-sync-desc').textContent=connected
-    ? `正在与 ${s.url} 自动同步对话。`
-    : '所有 AI 对话均保存在这台电脑中，支持随时导出与桌面端同步。';
+    ? t('library.sidebarConnectedDesc',{url:s.url})
+    : t('library.sidebarLocalDesc');
   $('sync-state').textContent=!s.enabled
-    ? '同步未开启（点击「一键连接 MemoCat 并同步」即可自动配对）'
+    ? t('library.syncStateOff')
     : v.error
-      ? `同步失败：${v.error} · ${v.pending||0} 项待交接`
+      ? t('library.syncStateError',{error:v.error,pending:v.pending||0})
       : v.lastSync
-        ? `已连接 ${s.url} · 上次同步 ${date(v.lastSync)} · ${v.pending||0} 项待交接`
-        : `已连接 ${s.url} · ${v.pending||0} 项等待交接`;
+        ? t('library.syncStateLast',{url:s.url,time:date(v.lastSync),pending:v.pending||0})
+        : t('library.syncStateReady',{url:s.url,pending:v.pending||0});
 
   const maxBytes=1024*1024*1024;
   $('settings-storage-usage').textContent=`${formatBytes(bytes)} / 1 GB`;
   $('settings-storage-fill').style.width=`${Math.min(100,Math.max(bytes>0?1:0,(bytes/maxBytes)*100))}%`;
 }
 
+async function refreshState(){
+  state=await call('state');
+  renderStateUI();
+}
+
 async function list(append=false){
   const request=++listing;
   if(!append)offset=0;
   const from=$('from').value,to=$('to').value,q=$('search').value.trim();
-  if(from&&to&&from>to){toast('开始日期不能晚于结束日期');return;}
+  if(from&&to&&from>to){toast(t('sidebar.dateRangeError'));return;}
   $('date-filter-badge').hidden=!from&&!to;
 
   const data=await call('list',{q,platform:$('platform-filter').value,from,to,offset});
   if(request!==listing)return;
   if(!append)$('conversation-list').replaceChildren();
-  $('result-count').textContent=`${data.total} 段对话`;
+  $('result-count').textContent=t('library.resultCount',{count:data.total});
 
   if(!data.items.length&&!append){
     const empty=el('div','list-empty');
     empty.append(
-      el('strong','',q||from||to||$('platform-filter').value?'没有找到匹配的对话':'资料库还是空的'),
-      el('p','','在支持的 AI 对话页点击右上角胶囊保存，或导入已有备份。')
+      el('strong','',t(q||from||to||$('platform-filter').value?'library.emptyNoMatch':'library.emptyLibrary')),
+      el('p','',t('library.emptyGuide'))
     );
     $('conversation-list').append(empty);
   }
@@ -180,10 +241,10 @@ async function list(append=false){
     button.setAttribute('aria-pressed',String(isSelected));
 
     const titleNode=el('strong','');
-    appendHighlighted(titleNode,c.title||'未命名对话',q);
+    appendHighlighted(titleNode,c.title||t('sidebar.untitled'),q);
 
     const previewNode=el('p','');
-    appendHighlighted(previewNode,c.preview||'无内容',q);
+    appendHighlighted(previewNode,c.preview||t('sidebar.noContent'),q);
 
     const metaRow=el('div','conv-card-meta');
     const metaLeft=el('div','conv-meta-left');
@@ -196,7 +257,7 @@ async function list(append=false){
     const msgBadge=el('span','conv-msg-badge',`💬 ${c.count}`);
     metaLeft.append(pBadge,msgBadge);
     if(isCurrent){
-      metaLeft.append(el('span','conv-current-tag','Current'));
+      metaLeft.append(el('span','conv-current-tag',t('sidebar.currentBadge')));
     }
     metaRow.append(metaLeft,el('span','',formatDay(c.updatedAt)));
 
@@ -212,7 +273,7 @@ async function list(append=false){
 async function show(id){
   const request=++reading,c=await call('read',{id});
   if(request!==reading)return;
-  if(!c){toast('该会话已不存在');await refresh();return;}
+  if(!c){toast(t('library.noExist'));await refresh();return;}
   selected=id;
   current=c;
   for(const b of document.querySelectorAll('.conversation')){
@@ -228,13 +289,13 @@ async function show(id){
   pTag.append(pImg,document.createTextNode(platform(c.platform)));
 
   const titleBar=el('div','detail-title-bar');
-  const h2=el('h2','',c.title||'未命名对话');
-  h2.title='双击修改对话标题';
+  const h2=el('h2','',c.title||t('sidebar.untitled'));
+  h2.title=t('library.renameTitleAttr');
   const titleInput=el('input','detail-title-input');
   titleInput.type='text';
   titleInput.value=c.title||'';
   titleInput.hidden=true;
-  const editBtn=el('button','secondary','修改标题');
+  const editBtn=el('button','secondary',t('library.renameBtn'));
   editBtn.type='button';
 
   const saveTitle=async()=>{
@@ -242,19 +303,19 @@ async function show(id){
     const next=titleInput.value.trim();
     titleInput.hidden=true;
     h2.hidden=false;
-    editBtn.textContent='修改标题';
+    editBtn.textContent=t('library.renameBtn');
     if(!next||next===c.title)return;
     const updated=await call('rename',{id:c.id,title:next});
     current=updated;
     h2.textContent=updated.title;
     await list();
-    toast('已更新对话标题');
+    toast(t('library.titleUpdated'));
   };
   const startEdit=()=>{
     titleInput.value=current.title||'';
     h2.hidden=true;
     titleInput.hidden=false;
-    editBtn.textContent='保存标题';
+    editBtn.textContent=t('library.saveTitleBtn');
     titleInput.focus();
     titleInput.select();
   };
@@ -262,56 +323,56 @@ async function show(id){
   editBtn.onclick=()=>{if(titleInput.hidden)startEdit();else void action(editBtn,saveTitle);};
   titleInput.onkeydown=e=>{
     if(e.key==='Enter'){e.preventDefault();void saveTitle();}
-    if(e.key==='Escape'){e.preventDefault();titleInput.hidden=true;h2.hidden=false;editBtn.textContent='修改标题';}
+    if(e.key==='Escape'){e.preventDefault();titleInput.hidden=true;h2.hidden=false;editBtn.textContent=t('library.renameBtn');}
   };
   titleBar.append(h2,titleInput);
 
   const metaBar=el('div','detail-meta-bar');
   const metaInfo=el('div','detail-meta-info');
-  metaInfo.append(pTag,el('span','',`${c.messages.length} 条消息 · 保存于 ${date(c.updatedAt)}`));
+  metaInfo.append(pTag,el('span','',t('library.detailMeta',{count:c.messages.length,date:date(c.updatedAt)})));
 
   const actions=el('div','actions');
-  const copyPrompt=el('button','primary','复制为 Prompt');
+  const copyPrompt=el('button','primary',t('sidebar.copyPrompt'));
   copyPrompt.type='button';
   copyPrompt.id='detail-copy-prompt';
-  const recapture=el('button','secondary','重新采集');
+  const recapture=el('button','secondary',t('sidebar.recapture'));
   recapture.type='button';
   recapture.id='detail-recapture';
-  const source=el('a','secondary','原对话 ↗');
+  const source=el('a','secondary',t('library.openOrigLink'));
   source.href=c.url;
   source.target='_blank';
   source.rel='noopener noreferrer';
-  const copy=el('button','secondary','复制');
+  const copy=el('button','secondary',t('sidebar.copy'));
   const md=el('button','secondary','Markdown');
   const json=el('button','secondary','JSON');
-  const remove=el('button','danger-text','删除');
-  copyPrompt.onclick=()=>action(copyPrompt,async()=>{await navigator.clipboard.writeText(formatPromptText(current));toast('已复制为上下文 Prompt');});
+  const remove=el('button','danger-text',t('sidebar.delete'));
+  copyPrompt.onclick=()=>action(copyPrompt,async()=>{await navigator.clipboard.writeText(formatPromptText(current));toast(t('sidebar.copiedPrompt'));});
   recapture.onclick=()=>action(recapture,async()=>{
-    recapture.textContent='采集中…';
+    recapture.textContent=t('library.recapturingBtn');
     try{
       const r=await call('recapture',{id:current.id});
       if(r?.captured){
         await refresh();
-        toast(`已重新采集 ${r.count||0} 条消息`);
+        toast(t('sidebar.recapturedMsg',{count:r.count||0}));
       }else if(r?.opened){
-        toast('已打开原对话页面，待页面加载完成后可再次点击重新采集');
+        toast(t('sidebar.recaptureOpened'));
       }
     }finally{
-      recapture.textContent='重新采集';
+      recapture.textContent=t('sidebar.recapture');
     }
   });
-  copy.onclick=()=>action(copy,async()=>{await navigator.clipboard.writeText(MemoCore.markdown(current));toast('已复制对话');});
+  copy.onclick=()=>action(copy,async()=>{await navigator.clipboard.writeText(MemoCore.markdown(current));toast(t('sidebar.copiedChat'));});
   md.onclick=()=>download(MemoCore.markdown(current),filename(current.title)+'.md','text/markdown');
   json.onclick=()=>action(json,()=>exportBackup([current.id]));
   remove.onclick=()=>action(remove,async()=>{
-    if(!await confirm('删除这段对话？','将删除扩展中的记录，并停止自动重新采集此对话。已开启同步时，也会删除本地应用中对应的副本。原 AI 网站不受影响。'))return;
+    if(!await confirm(t('library.deleteTitle'),t('library.deleteDesc')))return;
     await call('delete',{id:current.id});
     selected=null;
     current=null;
     ++reading;
-    $('detail').replaceChildren(el('div','empty','对话已删除。选择左侧另一条记录继续阅读。'));
+    $('detail').replaceChildren(el('div','empty',t('library.deletedDetailEmpty')));
     await refresh();
-    toast('对话已删除');
+    toast(t('library.deletedToast'));
   });
   actions.append(copyPrompt,editBtn,recapture,source,copy,md,json,remove);
   metaBar.append(metaInfo,actions);
@@ -324,33 +385,39 @@ async function show(id){
   for(const m of c.messages){
     const isUser=m.role==='user';
     const row=el('section','message '+m.role);
-    const avatar=el('span','message-avatar',isUser?'你':'AI');
+    const avatar=el('span','message-avatar',t(isUser?'library.avatarUser':'library.avatarAi'));
     avatar.setAttribute('aria-hidden','true');
     const bubbleWrap=el('div','message-bubble');
     const head=el('div','message-head'),headLeft=el('div','message-head-left');
     headLeft.append(
-      el('div','message-label',isUser?`提问 #${++qNum}`:`${platform(c.platform)} 回复`),
+      el('div','message-label',isUser?t('sidebar.questionNum',{num:++qNum}):t('library.platformReply',{name:platform(c.platform)})),
       el('span','message-time',date(m.at||c.updatedAt))
     );
-    const msgCopy=el('button','msg-copy-btn','复制');
+    const msgCopy=el('button','msg-copy-btn',t('sidebar.copy'));
     msgCopy.type='button';
-    msgCopy.onclick=()=>action(msgCopy,async()=>{await navigator.clipboard.writeText(m.text||'');toast('已复制该条内容');});
+    const msgCopyText=[m.text,...(m.images||[]).map(i=>`${t('err.imagePreviewTag').replace(/\]$/,'')}: ${i.alt||t('sidebar.imageAltDefault')}]`)].filter(Boolean).join('\n\n');
+    msgCopy.onclick=()=>action(msgCopy,async()=>{await navigator.clipboard.writeText(msgCopyText);toast(t('sidebar.copiedMsg'));});
     head.append(headLeft,msgCopy);
 
     const bubble=el('div','message-body');
-    const needsCollapse=!q&&m.text.length>600;
-    const textNode=el('div','message-text'+(needsCollapse?' collapsed':''));
-    appendHighlighted(textNode,m.text,q);
-    bubble.append(textNode);
+    if(m.text||!m.images?.length){
+      const needsCollapse=!q&&m.text.length>600;
+      const textNode=el('div','message-text'+(needsCollapse?' collapsed':''));
+      appendHighlighted(textNode,m.text,q);
+      bubble.append(textNode);
 
-    if(needsCollapse){
-      const expandBtn=el('button','msg-expand-btn','展开全文 ⌄');
-      expandBtn.type='button';
-      expandBtn.onclick=()=>{
-        const collapsed=textNode.classList.toggle('collapsed');
-        expandBtn.textContent=collapsed?'展开全文 ⌄':'收起 ⌃';
-      };
-      bubble.append(expandBtn);
+      if(needsCollapse){
+        const expandBtn=el('button','msg-expand-btn',t('library.expandFull'));
+        expandBtn.type='button';
+        expandBtn.onclick=()=>{
+          const collapsed=textNode.classList.toggle('collapsed');
+          expandBtn.textContent=t(collapsed?'library.expandFull':'library.collapse');
+        };
+        bubble.append(expandBtn);
+      }
+    }
+    if(m.images?.length){
+      bubble.append(renderMessageImages(m.images));
     }
     bubbleWrap.append(head,bubble);
     row.append(avatar,bubbleWrap);
@@ -367,21 +434,21 @@ function filename(value){
 async function exportBackup(ids){
   const backup=await call('export',{ids});
   download(JSON.stringify(backup,null,2),'memocat-'+new Date().toISOString().slice(0,10)+'.json');
-  toast(`已导出 ${backup.conversations.length} 段对话`);
+  toast(t('sidebar.exportedCount',{count:backup.conversations.length}));
 }
 
 async function exportMarkdownAll(){
   const backup=await call('export');
   const md=backup.conversations.map(c=>MemoCore.markdown(c)).join('\n\n====================\n\n');
-  download(md||'# MemoCat 空导出\n','memocat-'+new Date().toISOString().slice(0,10)+'.md','text/markdown');
-  toast(`已合并导出 ${backup.conversations.length} 段对话`);
+  download(md||t('sidebar.emptyExportMd'),'memocat-'+new Date().toISOString().slice(0,10)+'.md','text/markdown');
+  toast(t('sidebar.mergedExportedCount',{count:backup.conversations.length}));
 }
 
-function confirm(title,description){
+function confirm(title,description,okLabel=t('sidebar.confirmDeleteOk')){
   $('confirm-title').textContent=title;
   $('confirm-description').textContent=description;
   const dialog=$('confirm-dialog');
-  dialog.querySelector('[value=confirm]').textContent=title.includes('导入')?'确认导入':'确认删除';
+  dialog.querySelector('[value=confirm]').textContent=okLabel;
   dialog.returnValue='';
   dialog.showModal();
   return new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='confirm'),{once:true}));
@@ -413,8 +480,8 @@ function renderLibraryPlatformPills(active,counts){
     };
     return btn;
   };
-  host.append(makePill('',`全部 (${totalCount})`));
-  for(const p of active)host.append(makePill(p.id,`${p.name} (${counts[p.id]||0})`));
+  host.append(makePill('',t('library.allPillCount',{count:totalCount})));
+  for(const p of active)host.append(makePill(p.id,`${platform(p.id)} (${counts[p.id]||0})`));
 }
 function updateLibraryPillActive(){
   const val=$('platform-filter').value||'';
@@ -428,10 +495,10 @@ function syncPlatformFilter(counts={}){
   if(sig===lastPlatformFilterSig)return;
   lastPlatformFilterSig=sig;
   const select=$('platform-filter'),prev=select.value;
-  const allOpt=el('option','','全部平台');allOpt.value='';
+  const allOpt=el('option','',t('sidebar.allPlatforms'));allOpt.value='';
   select.replaceChildren(allOpt);
   for(const p of active){
-    const option=el('option','',p.name);
+    const option=el('option','',platform(p.id));
     option.value=p.id;
     select.append(option);
   }
@@ -440,34 +507,40 @@ function syncPlatformFilter(counts={}){
   renderLibraryPlatformPills(active,counts);
 }
 
-for(const p of MemoCore.platforms){
-  const row=el('label','platform-card');
-  const info=el('span','platform-card-info');
-  const logo=el('img','platform-card-logo');
-  logo.src=`icons/platforms/${p.id}.png`;
-  logo.alt='';
-  const text=el('span','platform-card-text');
-  text.append(el('strong','',p.name),el('small','',new URL(p.url).hostname));
-  info.append(logo,text);
+function buildPlatformSettings(){
+  const host=$('platform-settings');
+  host.replaceChildren();
+  for(const p of MemoCore.platforms){
+    const pname=platform(p.id);
+    const row=el('label','platform-card');
+    const info=el('span','platform-card-info');
+    const logo=el('img','platform-card-logo');
+    logo.src=`icons/platforms/${p.id}.png`;
+    logo.alt='';
+    const text=el('span','platform-card-text');
+    text.append(el('strong','',pname),el('small','',new URL(p.url).hostname));
+    info.append(logo,text);
 
-  const input=el('input');
-  input.type='checkbox';
-  input.dataset.platform=p.id;
-  input.setAttribute('role','switch');
-  input.setAttribute('aria-label',p.name+' 采集');
-  input.onchange=()=>action(input,async()=>{
-    const old=state.settings.platforms[p.id];
-    try{
-      await call('settings',{patch:{platforms:{[p.id]:input.checked}}});
-      await refreshState();
-    }catch(e){
-      input.checked=old;
-      throw e;
-    }
-  });
-  row.append(info,input);
-  $('platform-settings').append(row);
+    const input=el('input');
+    input.type='checkbox';
+    input.dataset.platform=p.id;
+    input.setAttribute('role','switch');
+    input.setAttribute('aria-label',t('library.platformCaptureAria',{name:pname}));
+    input.onchange=()=>action(input,async()=>{
+      const old=state.settings.platforms[p.id];
+      try{
+        await call('settings',{patch:{platforms:{[p.id]:input.checked}}});
+        await refreshState();
+      }catch(e){
+        input.checked=old;
+        throw e;
+      }
+    });
+    row.append(info,input);
+    host.append(row);
+  }
 }
+buildPlatformSettings();
 
 function applyQuickDays(days,tag){
   if(!days){
@@ -499,7 +572,7 @@ $('sync-form').onsubmit=e=>{
   void action(e.submitter||$('connect-app'),async()=>{
     const result=await call('connect',{url:$('sync-url').value.trim()});
     await refreshState();
-    toast(`已连接 MemoCat 并交接 ${result.syncState.sent} 项变更`);
+    toast(t('library.connectedHandoff',{sent:result.syncState.sent}));
   });
 };
 $('open-desktop-web').onclick=()=>{
@@ -511,10 +584,10 @@ $('sync-enabled').onchange=()=>action($('sync-enabled'),async()=>{
   try{
     if(enabled){
       const result=await call('connect',{url:$('sync-url').value.trim()});
-      toast(`已开启同步并交接 ${result.syncState.sent} 项变更`);
+      toast(t('library.syncEnabledHandoff',{sent:result.syncState.sent}));
     }else{
       await call('settings',{patch:{sync:{enabled:false,url:$('sync-url').value.trim(),token:state.settings.sync.token}}});
-      toast('已暂停后台同步');
+      toast(t('library.bgSyncPaused'));
     }
   }finally{
     await refreshState();
@@ -523,23 +596,23 @@ $('sync-enabled').onchange=()=>action($('sync-enabled'),async()=>{
 $('disconnect-app').onclick=()=>action($('disconnect-app'),async()=>{
   await call('disconnect');
   await refreshState();
-  toast('已断开与本地应用的连接');
+  toast(t('library.disconnectedLocal'));
 });
 $('sync-now').onclick=()=>action($('sync-now'),async()=>{
   const s=state.settings.sync;
   const result=!s.enabled||!s.token?(await call('connect',{url:$('sync-url').value.trim()})).syncState:await call('sync');
   await refreshState();
-  toast(`已交接 ${result.sent} 项变更`);
+  toast(t('library.handoffCount',{sent:result.sent}));
 });
 $('clear').onclick=()=>action($('clear'),async()=>{
-  if(!await confirm('清空整个资料库？','全部对话会从扩展资料库删除。已开启同步时，删除操作也会同步到当前本地应用。请先下载备份；原 AI 网站不受影响。'))return;
+  if(!await confirm(t('library.clearLibraryTitle'),t('library.clearLibraryDesc'),t('sidebar.clearAllOk')))return;
   await call('clear');
   selected=null;
   current=null;
   ++reading;
-  $('detail').replaceChildren(el('div','empty','资料库已清空。'));
+  $('detail').replaceChildren(el('div','empty',t('library.clearedLibraryEmpty')));
   await refresh();
-  toast('已清空资料库');
+  toast(t('library.clearedLibraryToast'));
 });
 $('search').oninput=()=>{
   clearTimeout(loadTimer);
@@ -566,14 +639,33 @@ $('import-file').onchange=async()=>{
   const file=$('import-file').files[0];
   if(!file)return;
   await action($('import'),async()=>{
-    if(file.size>64*1024*1024)throw new Error('备份超过 64 MiB，请拆分后导入');
+    if(file.size>64*1024*1024)throw new Error(t('library.importTooLarge'));
     const backup=JSON.parse(await file.text());
-    if(!await confirm('合并导入备份？','将校验备份，并保留资料库已有记录。相同消息 ID 的正文可能更新；新消息会追加。'))return;
+    if(!await confirm(t('library.importConfirmTitle'),t('library.importConfirmDesc'),t('library.confirmImportBtn')))return;
     const count=await call('import',{backup});
     await refresh();
-    toast(`已合并 ${count} 段对话`);
+    toast(t('library.mergedCount',{count}));
   });
   $('import-file').value='';
+};
+
+const langApi=MemoI18n.initLang((pref)=>{
+  document.title=t('library.docTitle');
+  const sel=$('library-lang-select');
+  if(sel&&sel.value!==pref)sel.value=pref;
+  route();
+  themeApi.refresh();
+  buildPlatformSettings();
+  lastPlatformFilterSig=null;
+  if(state){
+    renderStateUI();
+    void list().catch(()=>{});
+    if(current)void show(current.id).catch(()=>{});
+  }
+});
+$('library-lang-select').onchange=async e=>{
+  const next=await langApi.set(e.target.value);
+  toast(t('lang.switched',{label:t('lang.'+next.pref)}));
 };
 
 chrome.storage.onChanged.addListener((changes,area)=>{
@@ -605,4 +697,4 @@ document.addEventListener('keydown',event=>{
   }
 });
 
-void refresh().catch(e=>{$('summary').textContent='无法打开资料库：'+e.message;toast(e.message);});
+void refresh().catch(e=>{$('summary').textContent=t('library.openError',{msg:e.message});toast(e.message);});

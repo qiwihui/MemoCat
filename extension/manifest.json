@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "MemoCat · AI 对话归档",
-  "version": "0.5.0",
-  "description": "在本机保存、搜索和导出 AI 对话，可选择同步到 MemoCat 桌面资料库。",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
+  "version": "0.6.0",
+  "description": "__MSG_extDescription__",
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
@@ -15,6 +16,9 @@
     "https://chat.openai.com/*",
     "https://claude.ai/*",
     "https://gemini.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.usercontent.google.com/*",
+    "https://*.ggpht.com/*",
     "https://chat.deepseek.com/*",
     "https://yuanbao.tencent.com/*",
     "https://www.doubao.com/*",
@@ -31,7 +35,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "MemoCat",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -53,6 +57,9 @@
         "https://chat.openai.com/*",
         "https://claude.ai/*",
         "https://gemini.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.usercontent.google.com/*",
+    "https://*.ggpht.com/*",
         "https://chat.deepseek.com/*",
         "https://yuanbao.tencent.com/*",
         "https://www.doubao.com/*",
@@ -67,6 +74,7 @@
       ],
       "js": [
         "lib/core.js",
+        "lib/i18n.js",
         "lib/adapters.js",
         "content.js"
       ],
@@ -85,6 +93,7 @@
         "ui.css",
         "ui-api.js",
         "lib/core.js",
+        "lib/i18n.js",
         "icons/icon64.png",
         "icons/platforms/*.png"
       ],
@@ -93,6 +102,9 @@
         "https://chat.openai.com/*",
         "https://claude.ai/*",
         "https://gemini.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.usercontent.google.com/*",
+    "https://*.ggpht.com/*",
         "https://chat.deepseek.com/*",
         "https://yuanbao.tencent.com/*",
         "https://www.doubao.com/*",

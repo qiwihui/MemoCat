@@ -51,7 +51,7 @@ async function until(fn,msg='Timed out'){
 const profile=await mkdtemp(join(tmpdir(),'memo-site-shot-profile-'));
 const dataDir=await mkdtemp(join(tmpdir(),'memo-site-shot-data-'));
 const sourceRoot=join(dataDir,'mock-sources');
-for(const s of ['codex','claude-code','grok-bot','antigravity'])await mkdir(join(sourceRoot,s),{recursive:true});
+for(const s of ['codex','claude-code','grok-bot','antigravity','cursor','gemini-cli','opencode','cline'])await mkdir(join(sourceRoot,s),{recursive:true});
 
 const app=await start({port:0,dataDir});
 
@@ -179,18 +179,29 @@ app.store.setSetting('sources',[
   {id:'codex',path:join(sourceRoot,'codex'),enabled:true,bookmark:'demo-bookmark-codex'},
   {id:'claude-code',path:join(sourceRoot,'claude-code'),enabled:true,bookmark:'demo-bookmark-claude'},
   {id:'grok-bot',path:join(sourceRoot,'grok-bot'),enabled:true},
-  {id:'antigravity',path:join(sourceRoot,'antigravity'),enabled:true}
+  {id:'antigravity',path:join(sourceRoot,'antigravity'),enabled:true},
+  {id:'cursor',path:join(sourceRoot,'cursor'),enabled:true},
+  {id:'gemini-cli',path:join(sourceRoot,'gemini-cli'),enabled:true},
+  {id:'opencode',path:join(sourceRoot,'opencode'),enabled:true},
+  {id:'cline',path:join(sourceRoot,'cline'),enabled:true}
 ]);
 app.store.setSetting('sourceRuns',{
   codex:{lastRun:isoDaysAgo(0,10,45),issues:[]},
   'claude-code':{lastRun:isoDaysAgo(0,10,45),issues:[]},
   'grok-bot':{lastRun:isoDaysAgo(0,10,45),issues:[]},
-  antigravity:{lastRun:isoDaysAgo(0,10,45),issues:[]}
+  antigravity:{lastRun:isoDaysAgo(0,10,45),issues:[]},
+  cursor:{lastRun:isoDaysAgo(0,10,45),issues:[]},
+  'gemini-cli':{lastRun:isoDaysAgo(0,10,45),issues:[]},
+  opencode:{lastRun:isoDaysAgo(0,10,45),issues:[]},
+  cline:{lastRun:isoDaysAgo(0,10,45),issues:[]}
 });
+app.store.setSetting('interopCustomClients',[{id:'cherry-studio',name:'Cherry Studio'}]);
 app.store.setSetting('interopClients',{
-  codex:{enabled:true,sources:['codex','claude-code','antigravity','browser-chatgpt','browser-claude','browser-deepseek']},
+  codex:{enabled:true,sources:['codex','claude-code','antigravity','cursor','browser-chatgpt','browser-claude','browser-deepseek']},
   'claude-code':{enabled:true,sources:null},
-  'other-local':{enabled:false,sources:[]}
+  antigravity:{enabled:true,sources:['codex','claude-code','cursor','gemini-cli']},
+  'other-local':{enabled:false,sources:[]},
+  'cherry-studio':{enabled:true,sources:['codex','cursor','browser-chatgpt']}
 });
 
 // Seed 7-day historical ingestion events pointing to existing threads for realistic Statistics chart
